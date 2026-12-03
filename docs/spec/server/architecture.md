@@ -18,10 +18,12 @@
 | ファイル | 役割 |
 | --- | --- |
 | `server/src/main.ts` | 起動。環境変数を読み、DB を開き、HTTP と定期取得を始める |
-| `server/src/types.ts` | API の型（`Subscription`・`Video`・`View`・`ExportData`）。拡張の `lib/sync/` も import する |
+| `server/src/types.ts` | API の型（`Subscription`・`Video`・`UnwatchedGroup`・`View`・`Settings`・`ExportData`）。拡張の `lib/sync/` も import する |
 | `server/src/db.ts` | スキーマの作成と読み書き。prepared statement は起動時に 1 回だけ作る |
 | `server/src/nico.ts` | [一覧の API](../niconico/lists.md#api) の呼び出しと、動画の形の変換 |
-| `server/src/fetcher.ts` | 一覧の取得（定期・登録したとき・すぐに取得）。リクエストの間隔を守る |
+| `server/src/account.ts` | 通信からアカウントを決める（常に `default`） |
+| `server/src/fetcher.ts` | 一覧の取得。取得の待ち行列（今すぐ取得を先にする）とリクエストの間隔 |
+| `server/src/scheduler.ts` | `SCHEDULER_TICK_SEC` ごとに `next_fetch_at` の来た一覧を待ち行列に入れる |
 | `server/src/transfer.ts` | 書き出し・取り込み・すべて消す |
 | `server/src/api.ts` | `/api` の通信と CORS |
 | `server/src/webui.ts` | Web UI の HTML |
@@ -31,18 +33,27 @@
 
 ## DB
 
-| 表 | 列 |
-| --- | --- |
-| `subscriptions` | `type`・`id`（主キーの組）・`name`・`include_existing`・`created_at`・`fetched_at`・`error_status`・`error_code`・`error_at` |
-| `videos` | `id`（主キー）・`title`・`duration`・`registered_at`・`thumbnail_url`・`updated_at` |
-| `memberships` | `type`・`sub_id`・`video_id`（主キーの組）・`existing`・`position`（一覧の中の順） |
-| `watched` | `video_id`（主キー）・`at` |
-| `views` | `video_id`・`at`（主キーの組）・`title`・`source` |
+一覧・一覧の動画・動画の情報はアカウントどうしで共有し、登録・視聴済み・履歴・設定はアカウントごとに持つ。アカウントごとの表は `account_id` を主キーの先頭に置く。
+
+| 表 | 列 | 持ち主 |
+| --- | --- | --- |
+| `accounts` | `id`（主キー）・`created_at` | |
+| `settings` | `account_id`（主キー）・`default_interval_sec`・`stale_days` | アカウント |
+| `subscriptions` | `account_id`・`type`・`list_id`（主キーの組）・`include_existing`・`enabled`・`interval_sec`（`NULL` は既定）・`created_at`・`baseline_at`（最初の取得が終わった日時） | アカウント |
+| `watched` | `account_id`・`video_id`（主キーの組）・`at` | アカウント |
+| `views` | `account_id`・`video_id`・`at`（主キーの組）・`title`・`source` | アカウント |
+| `lists` | `type`・`id`（主キーの組）・`name`・`fetched_at`・`next_fetch_at`・`latest_item_at`・`error_status`・`error_code`・`error_at` | 共有 |
+| `list_items` | `type`・`list_id`・`video_id`（主キーの組）・`position`・`added_at`・`first_seen_at` | 共有 |
+| `videos` | `id`（主キー）・`title`・`duration`・`registered_at`・`thumbnail_url`・`updated_at` | 共有 |
 
 - 日時は ms の整数。
-- 索引は `memberships(video_id)`・`views(at)`。
-- 開いたときに `journal_mode=WAL`・`synchronous=NORMAL`・`temp_store=MEMORY`・`busy_timeout=5000` にする。一時ファイルは作らず、書くのは `DB_PATH` と同じディレクトリ（`-wal`・`-shm`）だけ。
-- 一覧の取得の結果は、登録 1 つにつき 1 つのトランザクションで書く。
+- 起動時に `accounts` と `settings` に `default` の行を作る。
+- 既存の動画は、`list_items.first_seen_at` が `subscriptions.baseline_at` 以前のもの。
+- `lists.next_fetch_at` は、取得のたびと、登録の追加・削除・新着チェック・間隔・既定の間隔を変えたときに計算し直す。新着チェックがオンの登録がなければ `NULL`。
+- 索引は `subscriptions(type, list_id)`・`list_items(video_id)`・`lists(next_fetch_at)`・`views(account_id, at)`。
+- 開いたときに `journal_mode=WAL`・`synchronous=NORMAL`・`temp_store=MEMORY`・`busy_timeout=5000`・`foreign_keys=ON` にする。一時ファイルは作らず、書くのは `DB_PATH` と同じディレクトリ（`-wal`・`-shm`）だけ。
+- 一覧の取得の結果は、一覧 1 つにつき 1 つのトランザクションで書く。
+- スキーマの版を `PRAGMA user_version` に持ち、起動時に足りない版の変更を順に当てる。
 
 ## 環境変数
 
@@ -50,7 +61,8 @@
 | --- | --- | --- |
 | `PORT` | `21480` | 待ち受けるポート |
 | `DB_PATH` | `/data/nico-list.db` | SQLite のファイル |
-| `FETCH_INTERVAL_SEC` | `3600` | 定期取得の間隔 |
+| `SCHEDULER_TICK_SEC` | `30` | 取得の時機を調べる間隔 |
+| `MIN_INTERVAL_SEC` | `3600` | 受け付ける取得の間隔の最小 |
 | `REQUEST_GAP_MS` | `1000` | ニコニコへのリクエストの最小の間隔 |
 
 ## 開発
