@@ -1,10 +1,7 @@
-import type { ListType } from '@/server/src/types';
+import type { ListKey, ListType } from '@/server/src/types';
 
 /** 未視聴リストの登録対象（一覧の種類と ID）。一覧のページの URL で決まる */
-export interface SyncTarget {
-  type: ListType;
-  id: string;
-}
+export type SyncTarget = ListKey;
 
 const PATTERNS: [ListType, RegExp][] = [
   ['mylist', /^\/user\/\d+\/mylist\/(\d+)\/?$/],

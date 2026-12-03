@@ -8,60 +8,22 @@
 usage: uv run --with-requirements scripts/requirements.txt scripts/server_probe.py [--url <URL>]"""
 import argparse
 import json
-import os
 import re
 import shutil
-import socket
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from server_common import Api, Server, check, finish, wait_until
+
 NVAPI = "https://nvapi.nicovideo.jp"
 SUB_KEYS = {
     "type", "id", "name", "includeExisting", "enabled", "intervalSec", "createdAt",
     "fetchedAt", "nextFetchAt", "latestItemAt", "error", "unwatchedCount", "videoCount",
 }
 VIDEO_KEYS = {"id", "title", "duration", "registeredAt", "addedAt", "thumbnailUrl", "watched", "existing"}
-
-failures: list[str] = []
-
-
-def check(name: str, ok: bool, detail: str = "") -> None:
-    print(f"{name:40} {'ok' if ok else 'FAIL'} {detail}")
-    if not ok:
-        failures.append(name)
-
-
-class Api:
-    """サーバーへの通信。プロキシを通さない。"""
-
-    def __init__(self, base: str) -> None:
-        self.base = base
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-    def call(self, method: str, path: str, body=None, ctype: str | None = "application/json", raw: bytes | None = None):
-        data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-        headers = {"Content-Type": ctype} if (data is not None and ctype) else {}
-        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
-        try:
-            with self.opener.open(req, timeout=180) as res:
-                return res.status, {k.lower(): v for k, v in res.headers.items()}, res.read()
-        except urllib.error.HTTPError as e:
-            return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
-        except urllib.error.URLError:
-            return 0, {}, b""
-
-    def json(self, method: str, path: str, body=None):
-        status, _, data = self.call(method, path, body=body)
-        try:
-            return status, json.loads(data) if data else None
-        except json.JSONDecodeError:
-            return status, None
 
 
 def nvapi_total(path: str) -> int:
@@ -73,38 +35,6 @@ def nvapi_total(path: str) -> int:
     if "mylist" in data:
         return int(data["mylist"]["totalItemCount"])
     return int(data["totalCount"])
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def start_server(tmpdir: str):
-    port = free_port()
-    env = dict(os.environ)
-    env.update(
-        PORT=str(port),
-        DB_PATH=os.path.join(tmpdir, "nico-list.db"),
-        MIN_INTERVAL_SEC="1",
-        SCHEDULER_TICK_SEC="1",
-    )
-    log = open(os.path.join(tmpdir, "server.log"), "wb")
-    pnpm = shutil.which("pnpm")
-    cmd = [pnpm, "dev"] if pnpm else ["mise", "exec", "--", "pnpm", "dev"]
-    proc = subprocess.Popen(cmd, cwd=os.path.join(ROOT, "server"), env=env, stdout=log, stderr=subprocess.STDOUT)
-    return proc, port, log.name
-
-
-def wait_until(fn, timeout: float, interval: float = 0.5):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = fn()
-        if value:
-            return value
-        time.sleep(interval)
-    return None
 
 
 def sub_get(api: Api, type_: str, id_: str) -> dict:
@@ -125,15 +55,15 @@ def main() -> None:
     args = ap.parse_args()
 
     tmpdir = tempfile.mkdtemp(prefix="server-probe-")
-    proc = None
-    log_path = None
+    server = None
     if args.url:
         base = args.url.rstrip("/")
         db = None
     else:
-        proc, port, log_path = start_server(tmpdir)
-        base = f"http://127.0.0.1:{port}"
-        db = os.path.join(tmpdir, "nico-list.db")
+        server = Server(tmpdir, {"MIN_INTERVAL_SEC": "1", "SCHEDULER_TICK_SEC": "1"})
+        server.start()
+        base = server.api.base
+        db = server.db
     api = Api(base)
     try:
         ok = wait_until(lambda: api.call("GET", "/healthz")[0] == 200, 60)
@@ -272,7 +202,7 @@ def main() -> None:
         if args.url:
             check("リクエストどうしが 1 秒以上空く", True, "(skip: --url)")
         else:
-            stamps = [int(m) for m in re.findall(rb"nico_request (\d+)", open(log_path, "rb").read())]
+            stamps = [int(m) for m in re.findall(rb"nico_request (\d+)", open(server.log_path, "rb").read())]
             gaps = [b - a for a, b in zip(stamps, stamps[1:])]
             check("リクエストどうしが 1 秒以上空く", len(stamps) > 5 and min(gaps) >= 1000, f"(n={len(stamps)} min gap {min(gaps) if gaps else '-'}ms)")
         mylist_total = nvapi_total("/v2/mylists/2973737?page=1&pageSize=100")
@@ -491,16 +421,11 @@ def main() -> None:
         empty_ok = api.json("GET", "/api/subscriptions")[1] == [] and api.json("GET", "/api/views")[1] == []
         check("最終のすべて消す", status == 204 and empty_ok)
     finally:
-        if proc is not None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+        if server is not None:
+            server.stop()
         shutil.rmtree(tmpdir, ignore_errors=True)
 
-    print(f"{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
-    sys.exit(1 if failures else 0)
+    finish()
 
 
 if __name__ == "__main__":

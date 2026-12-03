@@ -38,6 +38,7 @@ PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.t
 
 - `PLAYWRIGHT_BROWSERS_PATH` は Playwright の Chromium を置くディレクトリ。`playwright install chromium` は固定した版の Chromium がなければ取得し、あれば何もしない。
 - 共通部分は `scripts/probe_common.py`。`launch(ext, **options)` は拡張をプローブごとに一時ディレクトリへ複製して読み込み、静的な規則（`/watch/` のリダイレクト）が有効になるまで最大 30 秒待つ。ロケールは `ja-JP`、プロキシは環境変数 `HTTPS_PROXY` を渡し、`127.0.0.1` と `localhost` はプロキシを通さない。
+- 同期サーバーを使う `server_probe.py`・`webui_probe.py`・`subscribe_probe.py` の共通部分は `scripts/server_common.py`（一時ディレクトリの DB での起動・止める・起動し直す、プロキシを通さない API の呼び出し、確かめの結果の数え方）。
 - ネットワークの許可が要る環境では `*.nicovideo.jp`・`*.nimg.jp` を許可する。
 
 ## 変更の前後で比べる

@@ -1,16 +1,10 @@
 import { syncServerSetting } from '@/lib/settings';
+import type { RelayRequest, RelayResponse } from '@/lib/sync/relay';
 
 /** 1 つの通信の打ち切りの時間 */
 const TIMEOUT_MS = 10_000;
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-
-/** content script からの中継の要求 */
-interface RelayRequest {
-  method: string;
-  path: string;
-  body?: unknown;
-}
 
 /** 中継の要求の形。`path` は `/api/` で始まるものだけ受け付ける */
 function requestOf(message: unknown): RelayRequest | undefined {
@@ -20,7 +14,7 @@ function requestOf(message: unknown): RelayRequest | undefined {
 }
 
 /** `local:syncServer` の URL に `path` を付けて送り、`{status, body}` を返す。届かなければ `{error}` */
-async function relay(request: RelayRequest): Promise<{ status: number; body?: unknown } | { error: string }> {
+async function relay(request: RelayRequest): Promise<RelayResponse> {
   try {
     if (!request.path.startsWith('/api/')) throw new Error(`not an /api/ path: ${request.path}`);
     if (!METHODS.includes(request.method)) throw new Error(`unsupported method: ${request.method}`);
@@ -39,15 +33,11 @@ async function relay(request: RelayRequest): Promise<{ status: number; body?: un
   }
 }
 
-function main() {
+export default defineBackground(() => {
   browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
     const request = requestOf(message);
     if (!request) return undefined;
     relay(request).then(sendResponse);
     return true;
   });
-}
-
-export default defineBackground(() => {
-  main();
 });

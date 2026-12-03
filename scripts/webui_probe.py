@@ -12,20 +12,14 @@ import json
 import os
 import re
 import shutil
-import socket
-import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 
 from playwright.async_api import async_playwright
 
 from probe_common import proxy
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-failures: list[str] = []
+from server_common import Api, Server, check, finish, wait_until
 
 KIND_LABEL = {"user": "ユーザー", "series": "シリーズ", "mylist": "マイリスト"}
 SERIES = "series:153335"
@@ -33,70 +27,14 @@ USER73 = "user:73"
 MYLIST = "mylist:2973737"
 
 
-def check(name: str, ok: bool, detail: str = "") -> None:
-    print(f"{name:40} {'ok' if ok else 'FAIL'} {detail}")
-    if not ok:
-        failures.append(name)
-
-
-class Api:
-    """サーバーへの通信。プロキシを通さない。"""
-
-    def __init__(self, base: str) -> None:
-        self.base = base
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-    def call(self, method: str, path: str, body=None, ctype: str | None = "application/json", raw: bytes | None = None):
-        data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-        headers = {"Content-Type": ctype} if (data is not None and ctype) else {}
-        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
-        try:
-            with self.opener.open(req, timeout=180) as res:
-                return res.status, {k.lower(): v for k, v in res.headers.items()}, res.read()
-        except urllib.error.HTTPError as e:
-            return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
-        except urllib.error.URLError:
-            return 0, {}, b""
-
-    def json(self, method: str, path: str, body=None):
-        status, _, data = self.call(method, path, body=body)
-        try:
-            return status, json.loads(data) if data else None
-        except json.JSONDecodeError:
-            return status, None
+class WebApi(Api):
+    """未視聴のグループをキーで引けるサーバーへの通信。"""
 
     def unwatched(self) -> dict:
         """未視聴のグループを `種類:ID` のキーで返す。"""
         status, groups = self.json("GET", "/api/unwatched")
         assert status == 200
         return {f"{g['subscription']['type']}:{g['subscription']['id']}": g for g in groups}
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def start_server(tmpdir: str):
-    port = free_port()
-    env = dict(os.environ)
-    env.update(PORT=str(port), DB_PATH=os.path.join(tmpdir, "nico-list.db"))
-    log = open(os.path.join(tmpdir, "server.log"), "wb")
-    pnpm = shutil.which("pnpm")
-    cmd = [pnpm, "dev"] if pnpm else ["mise", "exec", "--", "pnpm", "dev"]
-    proc = subprocess.Popen(cmd, cwd=os.path.join(ROOT, "server"), env=env, stdout=log, stderr=subprocess.STDOUT)
-    return proc, port, log.name
-
-
-def wait_until(fn, timeout: float, interval: float = 0.5):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = fn()
-        if value:
-            return value
-        time.sleep(interval)
-    return None
 
 
 async def awith(fn, timeout: float = 20.0):
@@ -567,13 +505,14 @@ async def main_async() -> None:
     args = ap.parse_args()
 
     tmpdir = tempfile.mkdtemp(prefix="webui-probe-")
-    proc = None
+    server = None
     if args.url:
         base = args.url.rstrip("/")
     else:
-        proc, port, _ = start_server(tmpdir)
-        base = f"http://127.0.0.1:{port}"
-    api = Api(base)
+        server = Server(tmpdir)
+        server.start()
+        base = server.api.base
+    api = WebApi(base)
     try:
         ok = wait_until(lambda: api.call("GET", "/healthz")[0] == 200, 60)
         check("healthz", bool(ok))
@@ -581,16 +520,11 @@ async def main_async() -> None:
             sys.exit(f"server not up at {base}")
         await run(base, api, tmpdir)
     finally:
-        if proc is not None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+        if server is not None:
+            server.stop()
         shutil.rmtree(tmpdir, ignore_errors=True)
 
-    print("FAILED: " + ", ".join(failures) if failures else "all checks passed")
-    sys.exit(1 if failures else 0)
+    finish()
 
 
 if __name__ == "__main__":

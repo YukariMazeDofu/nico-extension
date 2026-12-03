@@ -44,6 +44,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | 未視聴リスト | `lib/sync/target.ts` | 一覧のページの URL から登録の種類と ID を取る |
 | 未視聴リスト | `lib/sync/client.ts` | 同期サーバーの API の呼び出し（service worker への `sendMessage`、型は `server/src/types.ts`） |
 | 未視聴リスト | `entrypoints/background.ts` | 同期サーバーへの通信の中継 |
+| 未視聴リスト | `lib/sync/relay.ts` | 中継の要求と応答の型 |
 | 未視聴リスト | `lib/sync/views.ts` | 履歴の送信と、`local:pendingViews` への溜め・送り直し |
 | 共通 | `lib/log.ts` | `[nico-ext]` 付きのログ（`log.debug`・`info`・`warn`・`error`） |
 | UI | `entrypoints/overlay.content/index.ts` | リンクのクリック・直接開いたときの起動、オーバーレイの生成と片付け、Esc、訪問済み、登録ボタンの組み立て |

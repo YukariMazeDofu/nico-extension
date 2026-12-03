@@ -9,97 +9,21 @@ usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/require
 import argparse
 import asyncio
 import inspect
-import json
-import os
 import shutil
-import socket
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 
 from probe_common import launch
+from server_common import Server, check, finish
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERIES = "https://www.nicovideo.jp/user/73/series/153335"
 MYLIST = "https://www.nicovideo.jp/user/73/mylist/2973737"
 USER_VIDEO = "https://www.nicovideo.jp/user/73/video"
 LINK_VIDEO = "sm27201969"
 PENDING_VIDEO = "sm46871555"
 HOST = "nico-ext-subscribe"
-INVALID_HINT = "https://….ts.net の URL を入れてください"
-
-failures: list[str] = []
-
-
-def check(name: str, ok: bool, detail: str = "") -> None:
-    print(f"{name:42} {'ok' if ok else 'FAIL'} {detail}")
-    if not ok:
-        failures.append(name)
-
-
-class Api:
-    """同期サーバーへの通信。プロキシを通さない。"""
-
-    def __init__(self, port: int) -> None:
-        self.base = f"http://127.0.0.1:{port}"
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-    def json(self, method: str, path: str, body=None):
-        data = None if body is None else json.dumps(body).encode()
-        headers = {"Content-Type": "application/json"} if data is not None else {}
-        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
-        try:
-            with self.opener.open(req, timeout=120) as res:
-                raw = res.read()
-        except urllib.error.HTTPError as e:
-            return e.code, None
-        except urllib.error.URLError:
-            return 0, None
-        try:
-            return res.status, json.loads(raw) if raw else None
-        except json.JSONDecodeError:
-            return res.status, None
-
-
-class Server:
-    """一時ディレクトリの DB で `pnpm dev` の同期サーバーを起動する（`server_probe.py` の起動の仕方にならう）。"""
-
-    def __init__(self, tmpdir: str) -> None:
-        self.tmpdir = tmpdir
-        self.port = self.free_port()
-        self.api = Api(self.port)
-        self.db = os.path.join(tmpdir, "nico-list.db")
-        self.proc = None
-
-    @staticmethod
-    def free_port() -> int:
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            return s.getsockname()[1]
-
-    def start(self) -> None:
-        env = dict(os.environ, PORT=str(self.port), DB_PATH=self.db, MIN_INTERVAL_SEC="1", SCHEDULER_TICK_SEC="5")
-        log = open(os.path.join(self.tmpdir, "server.log"), "ab")
-        pnpm = shutil.which("pnpm")
-        cmd = [pnpm, "dev"] if pnpm else ["mise", "exec", "--", "pnpm", "dev"]
-        self.proc = subprocess.Popen(cmd, cwd=os.path.join(ROOT, "server"), env=env, stdout=log, stderr=subprocess.STDOUT)
-
-    async def wait_up(self, timeout=90) -> bool:
-        return bool(await await_until(lambda: self.api.json("GET", "/healthz")[0] == 200, timeout))
-
-    def stop(self) -> None:
-        if not self.proc:
-            return
-        self.proc.terminate()
-        try:
-            self.proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-        self.proc = None
 
 
 async def await_until(fn, timeout: float, interval: float = 0.3):
@@ -116,7 +40,8 @@ async def await_until(fn, timeout: float, interval: float = 0.3):
 
 
 async def storage_get(ctx, key: str, timeout: float = 30):
-    """拡張の service worker から `chrome.storage.local` の値を読む（無ければ None）。"""
+    """拡張の service worker から `chrome.storage.local` を読み、`(キーがあるか, 値)` の組で返す。
+    service worker が見つかるうちは繰り返す。見つからないまま終われば `(False, None)`。"""
 
     async def once():
         for w in ctx.service_workers:
@@ -126,10 +51,10 @@ async def storage_get(ctx, key: str, timeout: float = 30):
                 res = await w.evaluate("(k) => chrome.storage.local.get(k)", key)
             except Exception:
                 continue
-            return res.get(key)
+            return key in res, res.get(key)
         return None
 
-    return await await_until(once, timeout)
+    return await await_until(once, timeout) or (False, None)
 
 
 async def open_video_link(page, video_id: str) -> None:
@@ -165,11 +90,11 @@ def watched_in_db(db: str, video_id: str) -> bool:
 
 async def main(a) -> None:
     tmpdir = tempfile.mkdtemp(prefix="subscribe-probe-")
-    server = Server(tmpdir)
+    server = Server(tmpdir, {"MIN_INTERVAL_SEC": "1", "SCHEDULER_TICK_SEC": "5"})
     url = f"http://127.0.0.1:{server.port}"
     try:
         server.start()
-        check("サーバー起動", await server.wait_up())
+        check("サーバー起動", server.wait_up(90))
 
         async with launch(a.ext) as ctx:
             page = await ctx.new_page()
@@ -179,10 +104,35 @@ async def main(a) -> None:
             status = overlay.locator(".sync-status").first
 
             async def set_sync_url(value: str) -> None:
-                await sync_input.evaluate(
-                    "(el, v) => { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }", value
-                )
-                await page.wait_for_timeout(300)
+                await sync_input.fill(value)
+                await sync_input.press("Enter")
+
+            async def wait_storage(key: str, pred, timeout: float = 30):
+                """storage の `(キーがあるか, 値)` が `pred` を満たすまで待つ。直前の組を返す。"""
+                last = (False, None)
+
+                async def once():
+                    nonlocal last
+                    last = await storage_get(ctx, key, timeout=5)
+                    return pred(last) or None
+
+                await await_until(once, timeout)
+                return last
+
+            async def wait_input_value(locator, value: str, timeout: float = 30) -> bool:
+                async def once():
+                    return (await locator.input_value()) == value
+
+                return bool(await await_until(once, timeout))
+
+            async def subscribe_hidden():
+                return await page.evaluate(f"document.querySelector('{HOST}')?.shadowRoot?.querySelector('.subscribe')?.hidden")
+
+            async def wait_subscribe_hidden(expected: bool, timeout: float = 30) -> bool:
+                async def once():
+                    return (await subscribe_hidden()) is expected
+
+                return bool(await await_until(once, timeout))
 
             async def click_check() -> None:
                 await overlay.locator(".setting-button", has_text="接続を確かめる").click()
@@ -201,19 +151,20 @@ async def main(a) -> None:
 
             for bad in ["ftp://nico.example.ts.net", "https://example.com"]:
                 await set_sync_url(bad)
-                saved = await storage_get(ctx, "syncServer", timeout=3)
+                _, saved = await storage_get(ctx, "syncServer")
                 check(f"「{bad}」は保存されない", not saved and await hint.is_visible(), f"(hint={await hint.is_visible()})")
 
             tailnet = "https://host.tail0000.ts.net:8443"
             await set_sync_url(tailnet + "/")
-            saved = await storage_get(ctx, "syncServer", timeout=10)
-            check(f"「{tailnet}/」を保存", saved == tailnet and not await hint.is_visible(), f"({saved})")
+            found, saved = await wait_storage("syncServer", lambda got: got == (True, tailnet))
+            check(f"「{tailnet}/」を保存", found and saved == tailnet and not await hint.is_visible(), f"({saved})")
 
             await set_sync_url(url + "/")
-            saved = await storage_get(ctx, "syncServer", timeout=10)
+            found, saved = await wait_storage("syncServer", lambda got: got == (True, url))
+            field_ok = await wait_input_value(sync_input, url)
             check(
                 "末尾の / を除いて保存",
-                saved == url and await sync_input.input_value() == url and not await hint.is_visible(),
+                found and saved == url and field_ok and not await hint.is_visible(),
                 f"({saved})",
             )
 
@@ -227,11 +178,12 @@ async def main(a) -> None:
             check("サーバーを止めると接続できません", got.startswith("接続できません ("), f"({got})")
 
             server.start()
-            await server.wait_up()
+            server.wait_up(90)
             await page.reload(wait_until="commit")
             await page.wait_for_selector("nico-ext-overlay", state="attached", timeout=30000)
             await overlay.locator(".tab").nth(2).click()
-            check("開き直して URL が残る", await sync_input.input_value() == url, f"({await sync_input.input_value()})")
+            remains = await wait_input_value(sync_input, url)
+            check("開き直して URL が残る", remains, f"({await sync_input.input_value()})")
 
             print("== 登録ボタン")
             reg = page.locator(f"{HOST} button").first
@@ -284,12 +236,11 @@ async def main(a) -> None:
             await open_video_link(page, LINK_VIDEO)
             await page.wait_for_selector("nico-ext-overlay", state="attached", timeout=30000)
             await page.wait_for_function("() => document.querySelector('nico-ext-overlay')?.shadowRoot?.querySelector('video')?.duration > 0", timeout=30000)
-            hidden_open = await page.evaluate(f"document.querySelector('{HOST}')?.shadowRoot?.querySelector('.subscribe')?.hidden")
+            hidden_open = await wait_subscribe_hidden(True)
             await page.keyboard.press("Escape")
             await page.wait_for_selector("nico-ext-overlay", state="detached", timeout=10000)
-            await page.wait_for_timeout(500)
-            hidden_closed = await page.evaluate(f"document.querySelector('{HOST}')?.shadowRoot?.querySelector('.subscribe')?.hidden")
-            check("オーバーレイを開いている間隠す", hidden_open is True and hidden_closed is False, f"({hidden_open} -> {hidden_closed})")
+            hidden_closed = await wait_subscribe_hidden(False)
+            check("オーバーレイを開いている間隠す", hidden_open and hidden_closed, f"({hidden_open} -> {hidden_closed})")
 
             await page.evaluate("history.pushState({}, '', '/')")
 
@@ -310,31 +261,35 @@ async def main(a) -> None:
             check("直接開いた動画が履歴に入る", bool(entry) and entry["source"] == "extension" and bool(entry["title"]), f"({entry})")
             entry = await await_until(lambda: view_of(views(), LINK_VIDEO), 60)
             check("リンクのクリックで開いた動画が履歴に入る", bool(entry) and entry["source"] == "extension", f"({entry})")
-            await page.wait_for_timeout(2000)
-            check(
-                "視聴済みになる",
-                watched_in_db(server.db, a.video_id) and watched_in_db(server.db, LINK_VIDEO),
-            )
+            watched = await await_until(lambda: watched_in_db(server.db, a.video_id) and watched_in_db(server.db, LINK_VIDEO), 30)
+            check("視聴済みになる", bool(watched))
 
             server.stop()
             await open_video_link(page, PENDING_VIDEO)
             await page.wait_for_selector("nico-ext-overlay", state="attached", timeout=30000)
-            pend = await storage_get(ctx, "pendingViews", timeout=60)
-            check(
-                "サーバーを止めると local:pendingViews に溜まる",
-                isinstance(pend, list) and len(pend) == 1 and pend[0]["videoId"] == PENDING_VIDEO and pend[0]["source"] == "extension",
-                f"({pend})",
-            )
+
+            def single_pending(got) -> bool:
+                _, value = got
+                return isinstance(value, list) and len(value) == 1 and value[0]["videoId"] == PENDING_VIDEO and value[0]["source"] == "extension"
+
+            found, pend = await wait_storage("pendingViews", single_pending, 60)
+            check("サーバーを止めると local:pendingViews に溜まる", single_pending((found, pend)), f"({pend})")
 
             server.start()
             await page.goto(SERIES, wait_until="domcontentloaded")
             await page.wait_for_selector(f"{HOST} button", state="attached", timeout=30000)
             entry = await await_until(lambda: view_of(views(), PENDING_VIDEO), 60)
 
-            async def emptied() -> bool:
-                return (await storage_get(ctx, "pendingViews", timeout=5)) in ([], None)
+            def emptied(got) -> bool:
+                found, value = got
+                return not found or value == []
 
-            check("サーバー起動後に一覧のページを開くと送り直す", bool(entry) and bool(await await_until(emptied, 30)), f"({entry})")
+            found_empty, value_empty = await wait_storage("pendingViews", emptied, 30)
+            check(
+                "サーバー起動後に一覧のページを開くと送り直す",
+                bool(entry) and (not found_empty or value_empty == []),
+                f"({entry})",
+            )
 
             print("== 接続できません")
             server.stop()
@@ -344,7 +299,7 @@ async def main(a) -> None:
             title = await reg.get_attribute("title")
             check("サーバーを止めると接続できません", failed and bool(title), f"(title={title})")
             server.start()
-            await server.wait_up()
+            server.wait_up(90)
             await reg.click()
             recovered = await wait_label("未視聴リストに登録", 60, exact=True)
             check("押すと問い合わせ直す", recovered, f"({await label()})")
@@ -352,8 +307,7 @@ async def main(a) -> None:
         server.stop()
         shutil.rmtree(tmpdir, ignore_errors=True)
 
-    print("FAILED: " + ", ".join(failures) if failures else "all checks passed")
-    sys.exit(1 if failures else 0)
+    finish()
 
 
 if __name__ == "__main__":

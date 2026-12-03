@@ -7,21 +7,7 @@ import type { Subscription } from '@/server/src/types';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { el } from './dom';
 import { formatCount } from './format';
-
-/** 24×24 の線のアイコン（オーバーレイと同じ形） */
-const ICONS = {
-  add: '<path d="M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6"/>',
-  check: '<path d="M4 6h11M4 12h11M4 18h6M14 17.5l2.5 2.5L21 15"/>',
-  warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.01"/>',
-} as const;
-
-function svg(paths: string): SVGSVGElement {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 24 24');
-  s.setAttribute('aria-hidden', 'true');
-  s.innerHTML = paths;
-  return s;
-}
+import { icon } from './icons';
 
 type State = 'loading' | 'sending' | 'unregistered' | 'registered' | 'failed';
 
@@ -60,8 +46,9 @@ export function mountSubscribeButton(ctx: ContentScriptContext): SubscribeButton
         : state === 'registered'
           ? `未視聴リストから外す（未視聴 ${formatCount(subscription?.unwatchedCount ?? 0)}）`
           : '未視聴リストに登録';
-    const icon = state === 'failed' ? 'warn' : state === 'registered' ? 'check' : state === 'unregistered' ? 'add' : undefined;
-    button.replaceChildren(...(icon ? [svg(ICONS[icon])] : []), label);
+    const iconName =
+      state === 'failed' ? 'warn' : state === 'registered' ? 'check' : state === 'unregistered' ? 'add' : undefined;
+    button.replaceChildren(...(iconName ? [icon(iconName)] : []), label);
   };
 
   const fail = (token: number, e: unknown) => {
