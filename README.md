@@ -106,6 +106,7 @@ Web UI は PWA としてホーム画面に追加できる。
 
 ```sh
 docker compose -f server/compose.yaml up --build -d
+tailscale serve --bg --https=21480 http://127.0.0.1:21480   # https://{名前}.ts.net:21480 で開ける
 ```
 
 開発では Node で直に動かす（`cd server && mise exec -- pnpm install && DB_PATH=/tmp/nico-list.db mise exec -- pnpm dev`）。構成は [docs/spec/server/architecture.md](docs/spec/server/architecture.md)。
