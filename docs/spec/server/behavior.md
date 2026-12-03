@@ -198,7 +198,8 @@
 - 日時は ms の数（`registeredAt`・`addedAt` も変換する）。
 - `intervalSec` は `null` か `Settings.defaultIntervalSec` の 6 つの値。`MIN_INTERVAL_SEC` が既定より小さいときは、その値以上の整数も受け付ける。
 - `POST /api/views` は同じ `videoId` と `at` の組を重ねて足さない。
-- CORS は `Origin: https://www.nicovideo.jp` だけに許す（`Access-Control-Allow-Origin` にその値を返す）。
+- CORS のヘッダーは返さない。
+- ボディを持つ通信は `Content-Type: application/json` だけを受け付け、ほかは 415。
 - 誤った種類・ID・ボディは 400、ニコニコの取得の失敗は 502（`{status, code}`）。
 
-- **確かめ方**: `server_probe.py`（各通信の状態と応答の形、`Origin: https://www.nicovideo.jp` の preflight に許可が返り、ほかの `Origin` には返らない、同じ履歴を 2 回送って 1 件）。
+- **確かめ方**: `server_probe.py`（各通信の状態と応答の形、`OPTIONS` の応答に `Access-Control-Allow-Origin` がない、`Content-Type: text/plain` の `POST /api/views` が 415 で履歴が増えない、同じ履歴を 2 回送って 1 件）。

@@ -1,20 +1,24 @@
 # 構成
 
-Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし、`www.nicovideo.jp` の content script（isolated world）だけで動く。service worker は持たない。
+Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし、`www.nicovideo.jp` の content script（isolated world）で動く。service worker は同期サーバーへの通信の中継だけを行い、状態を持たない。
 
 ## マニフェスト
 
 | 項目 | 値 |
 | --- | --- |
 | `permissions` | `storage`・`declarativeNetRequest` |
-| `host_permissions` | `https://www.nicovideo.jp/*` |
+| `host_permissions` | `https://www.nicovideo.jp/*`・`https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*` |
 | `declarative_net_request` | `public/rules.json`（静的な規則 2 つ） |
 | `minimum_chrome_version` | 123 |
 | content script | `entrypoints/overlay.content/`、`matches: https://www.nicovideo.jp/*`、`cssInjectionMode: 'ui'` |
+| service worker | `entrypoints/background.ts` |
 
 - CSS は `light-dark()` とネイティブの nesting をそのまま出力する（`vite.build.cssTarget: 'chrome123'`）。変換先を指定しないと、lightningcss が `light-dark()` を空白 1 文字を値にする変数（space toggle）に変換し、Dark Reader が有効な Chrome でオーバーレイの背景色と文字色が消える。
-- 通信はすべて content script の `fetch` と hls.js の XHR で、`www.nicovideo.jp` のオリジンから行う。Cookie と CORS の条件は公式プレイヤーと同じ。
-- 同期サーバーへの通信も content script の `fetch` で、`www.nicovideo.jp` のオリジンから行う。同期サーバーが CORS で `https://www.nicovideo.jp` を許す。`host_permissions` には足さない。
+- ニコニコ動画への通信はすべて content script の `fetch` と hls.js の XHR で、`www.nicovideo.jp` のオリジンから行う。Cookie と CORS の条件は公式プレイヤーと同じ。
+- 同期サーバーへの通信は service worker の `fetch` で、拡張のオリジンから行う。`www.nicovideo.jp` のオリジンからの tailnet のアドレスへの `fetch` は、Local Network Access の許可がないと応答を返さない。
+    - content script が `browser.runtime.sendMessage` で `{method, path, body}` を送り、service worker が `local:syncServer` の URL に `path` を付けて送り、`{status, body}` か `{error}` を返す。`path` は `/api/` で始まるものだけを受け付ける。
+    - 1 つの通信は 10 秒で打ち切り、`{error}` を返す。
+- ルートの `tsconfig.json` は `server` を除く。拡張は `server/src/types.ts` を `import type` で読む。
 
 ## 層とモジュール
 
@@ -38,7 +42,8 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | 共通 | `lib/settings.ts` | `storage.local` の設定と `bindSetting` |
 | 共通 | `lib/resume.ts` | 前回の再生位置の記録（読み書き、1,000 件の上限、すべて消す）と、開いたときの再生の位置（URL の `from`・設定・記録から決める） |
 | 未視聴リスト | `lib/sync/target.ts` | 一覧のページの URL から登録の種類と ID を取る |
-| 未視聴リスト | `lib/sync/client.ts` | 同期サーバーの API の呼び出し（`local:syncServer` の URL、型は `server/src/types.ts`） |
+| 未視聴リスト | `lib/sync/client.ts` | 同期サーバーの API の呼び出し（service worker への `sendMessage`、型は `server/src/types.ts`） |
+| 未視聴リスト | `entrypoints/background.ts` | 同期サーバーへの通信の中継 |
 | 未視聴リスト | `lib/sync/views.ts` | 履歴の送信と、`local:pendingViews` への溜め・送り直し |
 | 共通 | `lib/log.ts` | `[nico-ext]` 付きのログ（`log.debug`・`info`・`warn`・`error`） |
 | UI | `entrypoints/overlay.content/index.ts` | リンクのクリック・直接開いたときの起動、オーバーレイの生成と片付け、Esc、訪問済み、登録ボタンの組み立て |

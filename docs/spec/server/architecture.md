@@ -13,6 +13,11 @@
 
 `dependencies` は Hono と `@hono/node-server` だけ。
 
+- `server/` は拡張と別の pnpm のプロジェクト（`package.json`・`pnpm-lock.yaml`・`pnpm-workspace.yaml`）。依存は厳密な版で書く。
+- `pnpm-workspace.yaml` の `allowBuilds` で esbuild の build script を許さない（`esbuild: false`）。
+- TypeScript は Node が型を除いてそのまま実行できる形に限る（`erasableSyntaxOnly`、相対 import は `.ts` を付ける）。`tsconfig.json` は `module`・`moduleResolution` が `NodeNext`、`lib` が `ESNext`、`types` が `node`。
+- `src/types.ts` は import を持たない。
+
 ## モジュール
 
 | ファイル | 役割 |
@@ -25,7 +30,7 @@
 | `server/src/fetcher.ts` | 一覧の取得。取得の待ち行列（今すぐ取得を先にする）とリクエストの間隔 |
 | `server/src/scheduler.ts` | `SCHEDULER_TICK_SEC` ごとに `next_fetch_at` の来た一覧を待ち行列に入れる |
 | `server/src/transfer.ts` | 書き出し・取り込み・すべて消す |
-| `server/src/api.ts` | `/api` の通信と CORS |
+| `server/src/api.ts` | `/api` の通信 |
 | `server/src/webui.ts` | Web UI の HTML |
 | `server/public/` | Web UI のスクリプト・CSS・`manifest.webmanifest`・アイコン |
 | `server/scripts/build.ts` | 本番のビルド |
@@ -118,5 +123,6 @@ mise exec -- pnpm dev       # node src/main.ts（DB_PATH を一時ディレク�
 | `scripts/webui_probe.py [--url <URL>]` | 同じくサーバーの Web UI を headless Chromium で開き、[Web UI](behavior.md#web-ui未実装) の確かめ方 |
 
 - どちらも `run_probes.sh` に入れず、単独で流す。
+- サーバーへの通信（Python と Chromium）は、環境変数 `HTTPS_PROXY` があってもプロキシを通さない。
 - ネットワークの許可が要る環境では `nvapi.nicovideo.jp`・`*.nimg.jp` を許可する。
 - コンテナは、Docker のあるホストで `docker compose -f server/compose.yaml up --build` で起動し、`server_probe.py --url http://127.0.0.1:21480` を流す。あわせて `docker inspect` の `State.Health.Status` が `healthy`、`HostConfig.ReadonlyRootfs` が `true` であることを見る。

@@ -21,7 +21,7 @@
 | 画面 | Web UI（PWA）に、未視聴（種類と登録でグループにする）・登録・登録の動画（視聴済みかどうかの列）・履歴・設定の画面を置く。動画を開くと視聴済みにする | 未実装 | [Web UI](behavior.md#web-ui未実装) |
 | データ | 設定・登録・視聴済み・履歴を JSON のファイルに書き出し、併合して取り込む。すべて消す | 未実装 | [書き出しと取り込み](behavior.md#書き出しと取り込み未実装) |
 | 非機能 | 本番は 1 つのファイルに束ねて縮めたものを動かし、Web UI の静的なファイルは圧縮済みのものを返す。SQLite は WAL で、一時ファイルを作らない | 未実装 | [本番のビルド](architecture.md#本番のビルド)・[DB](architecture.md#db) |
-| API | 拡張と Web UI が使う JSON の API。CORS は `https://www.nicovideo.jp` だけに許す | 未実装 | [API](behavior.md#api未実装) |
+| API | 拡張と Web UI が使う JSON の API | 未実装 | [API](behavior.md#api未実装) |
 
 ## 対象外
 
