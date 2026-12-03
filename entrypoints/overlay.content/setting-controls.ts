@@ -45,6 +45,32 @@ export function segmented<T>(
   return group;
 }
 
+/** URL の欄の行。確定（`change`）で `normalize` した値を保存する。`normalize` が `undefined` を返す値は欄の下に `invalidText` を出して保存しない。ほかのタブでの変更にも追従する。 */
+export function urlSetting(
+  label: string,
+  setting: Setting<string>,
+  signal: AbortSignal,
+  normalize: (value: string) => string | undefined,
+  invalidText: string,
+): HTMLElement {
+  const row = el('label', 'setting-field');
+  const input = el('input', 'setting-input');
+  input.type = 'url';
+  const error = el('p', 'setting-hint', invalidText);
+  error.hidden = true;
+  row.append(el('span', '', label), input, error);
+  input.addEventListener('change', () => {
+    const value = normalize(input.value);
+    error.hidden = value !== undefined;
+    if (value !== undefined) setting.setValue(value);
+  });
+  bindSetting(setting, (value) => {
+    input.value = value;
+    error.hidden = true;
+  }, signal);
+  return row;
+}
+
 /** 数値を選ぶスライダーの行。動かしている間も保存し、ほかのタブでの変更にも追従する。 */
 export function rangeSetting(
   label: string,

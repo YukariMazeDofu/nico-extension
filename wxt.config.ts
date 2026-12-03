@@ -8,7 +8,7 @@ export default defineConfig({
     name: 'nico-extension',
     minimum_chrome_version: String(MINIMUM_CHROME_VERSION),
     permissions: ['storage', 'declarativeNetRequest'],
-    host_permissions: ['https://www.nicovideo.jp/*'],
+    host_permissions: ['https://www.nicovideo.jp/*', 'https://*.ts.net/*', 'http://localhost/*', 'http://127.0.0.1/*'],
     declarative_net_request: {
       rule_resources: [{ id: 'direct-watch', enabled: true, path: 'rules.json' }],
     },

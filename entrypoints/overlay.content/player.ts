@@ -7,6 +7,7 @@ import { WatchContext } from '@/lib/nico/session';
 import { type DomandVariant, fetchHlsContentUrl, WATCH_API_V3 } from '@/lib/nico/watch';
 import { startPositionOf } from '@/lib/resume';
 import { type PlayerSettings, playerSettings } from '@/lib/settings';
+import { reportView } from '@/lib/sync/views';
 
 const workerPath = URL.createObjectURL(new Blob([hlsWorkerSource], { type: 'text/javascript' }));
 
@@ -156,6 +157,7 @@ export function createPlayer(
     video.defaultPlaybackRate = video.playbackRate = settings.playbackRate;
     ctx = await context;
     if (signal.aborted) return;
+    reportView(ctx.data.videoId, ctx.data.title);
     log.info(`watch data: ${ctx.data.videos.length} videos, ${ctx.data.audios.length} audios`);
     tracker = new WatchEventTracker(ctx.data);
     tracker.start();
