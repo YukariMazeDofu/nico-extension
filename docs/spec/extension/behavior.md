@@ -240,11 +240,12 @@ https://www.nicovideo.jp/watch/sm39244189?from=400&ref=my_nicoru_passive
 オーバーレイで動画を開くたびに、履歴を同期サーバーに送る（同期サーバーはその動画を視聴済みにする）。
 
 - watch データを読めたとき（読めなかった動画は送らない）、`POST /api/views` に `[{videoId, title, at, source: 'extension'}]` を送る。`at` は開いた日時。オーバーレイ内で別の動画に切り替えたときも送る。
+- 履歴に `thumbnailUrl`（watch データの [`video.thumbnail`](../niconico/watch-page.md#使う値) の `middle`、`null` なら `normal`）を含める。（未実装）
 - 送れなかった履歴は `local:pendingViews` に足す。1,000 件を超えたら古いものから消す。
 - 溜めた履歴は、次に履歴を送るときと、登録ボタンの問い合わせが成功したときに、まとめて送る。送れたら消す。
 
 - **確かめ方**: `subscribe_probe.py`。
-    - リンクのクリックで開いた動画と直接開いた動画が、サーバーの `GET /api/views` に `source: 'extension'` で入り、`watched` になる。
+    - リンクのクリックで開いた動画と直接開いた動画が、サーバーの `GET /api/views` に `source: 'extension'` で入り、`watched` になる。`sm9` の履歴の `thumbnailUrl` が watch データの `video.thumbnail.normal`（`middle` が `null`）。
     - サーバーを止めて開くと `local:pendingViews` が 1 件。サーバーを起動して一覧のページを開くと、サーバーに入り `local:pendingViews` が空になる。
 
 ### 同期サーバーの設定
@@ -311,7 +312,7 @@ https://www.nicovideo.jp/watch/sm39244189?from=400&ref=my_nicoru_passive
 | `local:resume` | `{[動画 ID]: {sec, at}}`（`at` は記録した日時の ms） | `{}` | 再生、設定タブの「すべて消す」 |
 | `local:resumeStart` | `'head'`・`'resume'` | `'head'` | 設定タブの「開いたとき」 |
 | `local:syncServer` | 同期サーバーの URL（末尾の `/` なし）か `''` | `''` | 設定タブの「同期サーバー」 |
-| `local:pendingViews` | 送れなかった履歴 `{videoId, title, at, source}[]` | `[]` | [視聴の記録](#視聴の記録) |
+| `local:pendingViews` | 送れなかった履歴 `{videoId, title, thumbnailUrl, at, source}[]`（`thumbnailUrl` は未実装） | `[]` | [視聴の記録](#視聴の記録) |
 
 `local:player` 以外は、ほかのタブでの変更にも追従する。`local:resume` で追従するのは設定タブの件数だけで、印は開いたときの記録のまま。
 

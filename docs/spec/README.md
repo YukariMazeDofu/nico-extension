@@ -15,7 +15,7 @@
 | ニコニコの仕組み | [niconico/comment-render.md](niconico/comment-render.md) | コマンド・配置の基準値・ニコスクリプト |
 | ニコニコの仕組み | [niconico/like.md](niconico/like.md) | いいね！・取り消しと開いたときの状態、お礼メッセージ |
 | ニコニコの仕組み | [niconico/web-ui.md](niconico/web-ui.md) | 公式の配色のトークン・訪問済み（`:visited`）の見た目 |
-| ニコニコの仕組み | [niconico/lists.md](niconico/lists.md) | マイリスト・シリーズ・ユーザーの投稿動画のページの URL と一覧の API |
+| ニコニコの仕組み | [niconico/lists.md](niconico/lists.md) | マイリスト・シリーズ・ユーザーの投稿動画のページの URL と一覧の API、一覧のサムネイルと投稿者 |
 | 同期サーバー | [server/requirements.md](server/requirements.md) | 前提・機能と状態・対象外 |
 | 同期サーバー | [server/behavior.md](server/behavior.md) | 登録・一覧の取得・視聴済みと履歴・設定・書き出しと取り込み・Web UI・API と、それぞれの確かめ方 |
 | 同期サーバー | [server/architecture.md](server/architecture.md) | 依存・モジュール・DB・環境変数・本番のビルド・コンテナ・検証 |

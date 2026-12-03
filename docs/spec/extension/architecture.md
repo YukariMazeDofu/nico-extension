@@ -101,7 +101,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 - `bindSetting(setting, apply, signal)` は保存された値を `apply` に渡し、以後の変更（ほかのタブと同じタブ）にも追従する。`signal` の abort で追従をやめる。
 - `local:player`（音量・ミュート・再生速度・画質）は開いたときに読み、変えたら保存する。ほかのタブでの変更には追従しない。
 - `local:resume`（前回の再生位置）は全動画の記録を 1 つの値に持つ。開いたときに読み、書くたびに読み直して書き換える。
-- `local:pendingViews`（送れなかった履歴）は `local:resume` と同じく、書くたびに読み直して書き換える。
+- `local:pendingViews`（送れなかった履歴）は `local:resume` と同じく、書くたびに読み直して書き換える。`thumbnailUrl` のない要素も、そのまま送る。（未実装）
 
 ## ログ
 
