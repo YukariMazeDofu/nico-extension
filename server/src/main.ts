@@ -3,8 +3,10 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { openDb } from "./db.ts";
 import { createApi } from "./api.ts";
+import { createWebui } from "./webui.ts";
 import { Fetcher } from "./fetcher.ts";
 import { startScheduler } from "./scheduler.ts";
 import { setRequestGapMs } from "./nico.ts";
@@ -33,7 +35,10 @@ app.get("/healthz", (c) => {
     return c.text("error", 500);
   }
 });
+// `/api` の応答は 1 KiB を超えたら圧縮して返す。
+app.use("/api/*", compress());
 app.route("/api", createApi(db, fetcher, { minIntervalSec: config.minIntervalSec }));
+app.route("/", createWebui());
 
 serve({ fetch: app.fetch, port: config.port });
 console.log(`listening port=${config.port} db=${config.dbPath}`);

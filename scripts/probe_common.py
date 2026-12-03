@@ -14,11 +14,11 @@ RULE_CHECK_URL = "https://www.nicovideo.jp/watch/sm0"
 
 
 def proxy():
-    """環境変数 `HTTPS_PROXY` を Playwright の `proxy` の形にする。なければ None。"""
+    """環境変数 `HTTPS_PROXY` を Playwright の `proxy` の形にする。なければ None。`127.0.0.1` と `localhost` は通さない。"""
     u = urlparse(os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "")
     if not u.hostname:
         return None
-    px = {"server": f"{u.scheme}://{u.hostname}:{u.port}"}
+    px = {"server": f"{u.scheme}://{u.hostname}:{u.port}", "bypass": "127.0.0.1,localhost"}
     if u.username:
         px.update(username=u.username, password=u.password or "")
     return px

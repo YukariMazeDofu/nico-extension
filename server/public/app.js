@@ -1,0 +1,933 @@
+// Web UI の画面のデータ。`/api` から読み、DOM に描画する。
+// 画面は body の data-screen で決まり、1 分ごととタブが前面に戻ったときに読み直す。
+
+"use strict";
+
+const KIND_ORDER = ["user", "series", "mylist"];
+const KIND_LABEL = { user: "ユーザー", series: "シリーズ", mylist: "マイリスト" };
+const KIND_KINDBADGE = { user: "投稿動画", series: "シリーズ", mylist: "マイリスト" };
+const INTERVAL_OPTIONS = [
+  [3600, "1 時間"],
+  [10800, "3 時間"],
+  [21600, "6 時間"],
+  [43200, "12 時間"],
+  [86400, "1 日"],
+  [604800, "1 週間"],
+];
+const COLLAPSED_KEY = "nicolist.collapsed";
+const ORDER_KEY = "nicolist.order";
+const GROUP_LIMIT = 10;
+
+const ICONS = {
+  chev: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>',
+  list: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg>',
+  check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>',
+  checkSmall: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>',
+  checkCircle: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8 12.5l2.8 2.8L16.5 9.5"></path></svg>',
+  checkDouble: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.5l4.5 4.5L15 8.5M10 16l1 1 9.5-9.5"></path></svg>',
+  refresh: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path></svg>',
+};
+
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "text") node.textContent = String(value);
+    else if (key === "html") node.innerHTML = String(value);
+    else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
+    else if (value === true) node.setAttribute(key, "");
+    else node.setAttribute(key, String(value));
+  }
+  for (const child of [].concat(children)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function icon(name, cls) {
+  const node = el("span", { html: ICONS[name] });
+  const svg = node.firstElementChild;
+  if (cls) svg.setAttribute("class", cls);
+  return svg;
+}
+
+const store = {
+  get(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === null ? fallback : JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // localStorage が使えない環境ではその場でだけ効く。
+    }
+  },
+};
+
+async function api(path, options = {}) {
+  const res = await fetch(path, options);
+  if (!res.ok) {
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      // ボディなし・JSON でない
+    }
+    throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, body });
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+function jsend(method, path, body) {
+  return api(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+const pad = (n) => String(n).padStart(2, "0");
+
+function fmtDateTime(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtDate(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+}
+
+function fmtClock(ms) {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtDuration(sec) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function intervalLabel(sec) {
+  const found = INTERVAL_OPTIONS.find(([value]) => value === sec);
+  return found ? found[1] : `${sec} 秒`;
+}
+
+function watchUrl(videoId) {
+  return `https://www.nicovideo.jp/watch/${videoId}`;
+}
+
+function listUrl(type, id) {
+  if (type === "mylist") return `https://www.nicovideo.jp/mylist/${id}`;
+  if (type === "series") return `https://www.nicovideo.jp/series/${id}`;
+  return `https://www.nicovideo.jp/user/${id}`;
+}
+
+// 一覧のページの URL から種類と ID を決める。
+function parseListUrl(text) {
+  const t = text.trim();
+  let m = t.match(/\/mylist\/(\d+)/);
+  if (m) return { type: "mylist", id: m[1] };
+  m = t.match(/\/series\/(\d+)/);
+  if (m) return { type: "series", id: m[1] };
+  m = t.match(/^https?:\/\/(?:www\.)?nicovideo\.jp\/user\/(\d+)(?:\/video)?\/?(?:[?#].*)?$/);
+  if (m) return { type: "user", id: m[1] };
+  return null;
+}
+
+/* 確認のダイアログ（`<dialog>` の `showModal()`。安全な側のボタンに `autofocus`） */
+
+function confirmDialog(title, message, okLabel) {
+  const dialog = document.getElementById("confirm");
+  document.getElementById("confirm-title").textContent = title;
+  document.getElementById("confirm-msg").textContent = message;
+  document.getElementById("confirm-ok").textContent = okLabel;
+  return new Promise((resolve) => {
+    dialog.addEventListener(
+      "close",
+      () => {
+        const ok = dialog.returnValue === "ok";
+        dialog.returnValue = "";
+        resolve(ok);
+      },
+      { once: true },
+    );
+    dialog.showModal();
+  });
+}
+
+/* 動画のリンクを開くと履歴を送る（クリック・中クリック・Enter） */
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("a[data-vid]");
+  if (link) sendView(link);
+});
+
+document.addEventListener("auxclick", (event) => {
+  if (event.button !== 1) return;
+  const link = event.target.closest?.("a[data-vid]");
+  if (link) sendView(link);
+});
+
+function sendView(link) {
+  jsend("POST", "/api/views", [
+    { videoId: link.dataset.vid, title: link.dataset.title, at: Date.now(), source: "webui" },
+  ]).catch(() => {});
+  document.dispatchEvent(new CustomEvent("watched", { detail: { videoId: link.dataset.vid } }));
+}
+
+document.addEventListener("watched", (event) => {
+  for (const row of document.querySelectorAll(`.svrow[data-vid="${CSS.escape(event.detail.videoId)}"]`)) {
+    row.dataset.watched = "true";
+    row.querySelector(".statebtn")?.setAttribute("aria-pressed", "true");
+  }
+});
+
+/* 共通 */
+
+function setBadge(total) {
+  const badge = document.getElementById("nav-count");
+  badge.hidden = total <= 0;
+  badge.textContent = String(total);
+}
+
+async function updateBadge() {
+  try {
+    const subs = await api("/api/subscriptions");
+    setBadge(subs.reduce((sum, sub) => sum + sub.unwatchedCount, 0));
+  } catch {
+    // 次回の変更で更新する
+  }
+}
+
+function videoThumb(video, cls) {
+  return el(
+    "a",
+    {
+      class: cls,
+      href: watchUrl(video.id),
+      target: "_blank",
+      rel: "noopener",
+      "aria-label": video.title,
+      dataset: { vid: video.id, title: video.title },
+    },
+    [
+      video.thumbnailUrl ? el("img", { src: video.thumbnailUrl, alt: "", loading: "lazy" }) : null,
+      cls === "thumb" ? el("span", { class: "dur", text: fmtDuration(video.duration) }) : null,
+    ],
+  );
+}
+
+/* 未視聴 */
+
+function createUnwatched() {
+  const kindsEl = document.getElementById("kinds");
+  const summaryEl = document.getElementById("unw-summary");
+  const countEl = document.getElementById("m-unw-count");
+  const orderSelect = document.getElementById("order-m");
+  let groups = [];
+  let order = store.get(ORDER_KEY, "new") === "old" ? "old" : "new";
+  let collapsed = store.get(COLLAPSED_KEY, {});
+  const expanded = new Set();
+
+  function applyOrder() {
+    for (const button of document.querySelectorAll("#order-seg button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.order === order));
+    }
+    orderSelect.value = order;
+  }
+
+  function setOrder(value) {
+    if (order === value) return;
+    order = value;
+    store.set(ORDER_KEY, order);
+    applyOrder();
+    load();
+  }
+
+  function setCollapsed(key, value) {
+    if (value) collapsed[key] = true;
+    else delete collapsed[key];
+    collapsed = { ...collapsed };
+    store.set(COLLAPSED_KEY, collapsed);
+  }
+
+  function removeVideo(videoId) {
+    for (const group of groups) group.videos = group.videos.filter((v) => v.id !== videoId);
+    groups = groups.filter((g) => g.videos.length > 0);
+    render();
+  }
+
+  document.addEventListener("watched", (event) => removeVideo(event.detail.videoId));
+
+  async function markWatched(video) {
+    await jsend("POST", "/api/watched", { videoIds: [video.id] });
+    removeVideo(video.id);
+  }
+
+  async function markAll(group) {
+    const ok = await confirmDialog("視聴済みにします？", `${group.videos.length} 本を視聴済みにします`, "視聴済みにする");
+    if (!ok) return;
+    await jsend("POST", "/api/watched", { videoIds: group.videos.map((v) => v.id) });
+    groups = groups.filter((g) => g !== group);
+    render();
+  }
+
+  function videoRow(group, video) {
+    return el("li", { class: "vrow", dataset: { vid: video.id, reg: String(video.registeredAt) } }, [
+      videoThumb(video, "thumb"),
+      el("div", { class: "vmeta" }, [
+        el("a", {
+          class: "vtitle",
+          href: watchUrl(video.id),
+          target: "_blank",
+          rel: "noopener",
+          dataset: { vid: video.id, title: video.title },
+          text: video.title,
+        }),
+        el("span", { class: "vdate", text: fmtDateTime(video.registeredAt) }),
+      ]),
+      el("button", { type: "button", class: "btn-mark only-pc", onclick: () => markWatched(video) }, [
+        icon("check"),
+        "視聴済みにする",
+      ]),
+      el(
+        "button",
+        {
+          type: "button",
+          class: "icon-btn only-m",
+          "aria-label": "視聴済みにする",
+          onclick: () => markWatched(video),
+        },
+        [icon("checkCircle")],
+      ),
+    ]);
+  }
+
+  function groupEl(group) {
+    const sub = group.subscription;
+    const key = `${sub.type}:${sub.id}`;
+    const isCollapsed = collapsed[key] === true;
+    const shown = expanded.has(key) ? group.videos : group.videos.slice(0, GROUP_LIMIT);
+    const rest = group.videos.length - shown.length;
+    const name = sub.name || `${KIND_LABEL[sub.type]} ${sub.id}`;
+    return el("div", { class: "card group", dataset: { key, collapsed: String(isCollapsed) } }, [
+      el("header", {}, [
+        el(
+          "button",
+          {
+            type: "button",
+            class: "gtoggle",
+            "aria-expanded": String(!isCollapsed),
+            onclick: () => {
+              setCollapsed(key, !isCollapsed);
+              render();
+            },
+          },
+          [
+            icon("chev", "chev"),
+            el("span", { class: "gname", text: name }),
+            el("span", { class: "badge gcount", text: String(group.videos.length) }),
+          ],
+        ),
+        el("a", { class: "link only-pc", href: `/subscriptions/${sub.type}/${sub.id}`, text: "登録の動画" }),
+        el("a", {
+          class: "icon-btn only-m",
+          href: `/subscriptions/${sub.type}/${sub.id}`,
+          "aria-label": "登録の動画",
+          html: ICONS.list,
+        }),
+        el("button", { type: "button", class: "btn-mark only-pc markall", onclick: () => markAll(group) }, [
+          "すべて視聴済みにする",
+        ]),
+        el(
+          "button",
+          { type: "button", class: "icon-btn only-m markall", "aria-label": "すべて視聴済みにする", onclick: () => markAll(group) },
+          [icon("checkDouble")],
+        ),
+      ]),
+      el("ul", { class: "glist" }, shown.map((video) => videoRow(group, video))),
+      rest > 0
+        ? el("button", {
+            type: "button",
+            class: "morebtn",
+            text: `残り ${rest} 本を表示`,
+            onclick: () => {
+              expanded.add(key);
+              render();
+            },
+          })
+        : null,
+    ]);
+  }
+
+  function render() {
+    const total = groups.reduce((sum, g) => sum + g.videos.length, 0);
+    setBadge(groups.reduce((sum, g) => sum + g.subscription.unwatchedCount, 0));
+    summaryEl.textContent = `${groups.length} 個の登録・${total} 本`;
+    countEl.textContent = `${total} 本`;
+    const sections = KIND_ORDER.map((type) => {
+      const gs = groups.filter((g) => g.subscription.type === type);
+      if (gs.length === 0) return null;
+      return el("section", { class: "kind", dataset: { type }, "aria-label": KIND_LABEL[type] }, [
+        el("h2", { text: KIND_LABEL[type] }),
+        ...gs.map(groupEl),
+      ]);
+    }).filter(Boolean);
+    if (sections.length === 0) sections.push(el("p", { class: "emptymsg", text: "未視聴の動画はありません" }));
+    kindsEl.replaceChildren(...sections);
+  }
+
+  async function load() {
+    groups = await api(`/api/unwatched?order=${order}`);
+    render();
+  }
+
+  for (const button of document.querySelectorAll("#order-seg button")) {
+    button.addEventListener("click", () => setOrder(button.dataset.order));
+  }
+  orderSelect.addEventListener("change", () => setOrder(orderSelect.value));
+  applyOrder();
+  load();
+  return load;
+}
+
+/* 登録 */
+
+function createSubscriptions() {
+  const form = document.getElementById("reg-form");
+  const urlInput = document.getElementById("url");
+  const urlError = document.getElementById("url-error");
+  const submitBtn = form.querySelector("button[type=submit]");
+  const refreshAllBtn = document.getElementById("refresh-all");
+  const countEl = document.getElementById("subs-count");
+  const staleOnly = document.getElementById("stale-only");
+  const staleLabel = document.getElementById("stale-label");
+  const listEl = document.getElementById("sub-list");
+  const bar = document.getElementById("batchbar");
+  const selectAll = document.getElementById("select-all");
+  const selCount = document.getElementById("sel-count");
+  const batchEnable = document.getElementById("batch-enable");
+  const batchDisable = document.getElementById("batch-disable");
+  const batchDelete = document.getElementById("batch-delete");
+
+  let subs = [];
+  let settings = { defaultIntervalSec: 3600, staleDays: 180 };
+  const selected = new Set();
+
+  const keyOf = (sub) => `${sub.type}:${sub.id}`;
+
+  function shownSubs() {
+    if (!staleOnly.checked) return subs;
+    const cutoff = Date.now() - settings.staleDays * 86400000;
+    return subs.filter((sub) => sub.latestItemAt !== null && sub.latestItemAt < cutoff);
+  }
+
+  function intervalSelect(sub) {
+    const current = sub.intervalSec === null ? "" : String(sub.intervalSec);
+    return el(
+      "label",
+      {},
+      [
+        "取得の間隔",
+        el(
+          "select",
+          {
+            class: "iv-select",
+            "aria-label": `${sub.name} の取得の間隔`,
+            onchange: async (event) => {
+              const value = event.target.value === "" ? null : Number(event.target.value);
+              Object.assign(sub, await jsend("PATCH", `/api/subscriptions/${sub.type}/${sub.id}`, { intervalSec: value }));
+              render();
+            },
+          },
+          [
+            el("option", { value: "", text: `既定（${intervalLabel(settings.defaultIntervalSec)}）`, selected: current === "" }),
+            ...INTERVAL_OPTIONS.map(([value, label]) => el("option", { value: String(value), text: label, selected: current === String(value) })),
+          ],
+        ),
+      ],
+    );
+  }
+
+  function subRow(sub) {
+    const key = keyOf(sub);
+    const isSelected = selected.has(key);
+    const name = sub.name || `${KIND_LABEL[sub.type]} ${sub.id}`;
+    return el("li", { class: "subrow-wrap", dataset: { key } }, [
+      el("div", { class: "subrow", dataset: { selected: String(isSelected) } }, [
+        el("input", {
+          class: "ck sub-check",
+          type: "checkbox",
+          "aria-label": `${name} を選ぶ`,
+          checked: isSelected,
+          onchange: (event) => {
+            if (event.target.checked) selected.add(key);
+            else selected.delete(key);
+            render();
+          },
+        }),
+        el("div", { class: "subbody" }, [
+          el("div", { class: "subtitlerow" }, [
+            el("span", { class: "kindbadge", text: KIND_KINDBADGE[sub.type] }),
+            el("a", { class: "subname", href: `/subscriptions/${sub.type}/${sub.id}`, text: name }),
+            el("span", { class: "muted small" }, [
+              "未視聴 ",
+              el("b", { class: "num strong", text: String(sub.unwatchedCount) }),
+              ` / ${sub.videoCount}`,
+            ]),
+          ]),
+          el("div", { class: "submeta" }, [
+            el("span", {}, ["新着 ", el("span", { class: "num", text: sub.latestItemAt === null ? "—" : fmtDate(sub.latestItemAt) })]),
+            el("span", {}, ["最後に取得 ", el("span", { class: "num", text: sub.fetchedAt === null ? "—" : fmtDateTime(sub.fetchedAt) })]),
+            el("span", {}, ["次の取得 ", el("span", { class: "num", text: sub.nextFetchAt === null ? "—" : fmtDateTime(sub.nextFetchAt) })]),
+          ]),
+          sub.error === null
+            ? null
+            : el("p", {
+                class: "errbox",
+                role: "status",
+                text: `取得に失敗しました（${sub.error.status} ${sub.error.code}）・${fmtDateTime(sub.error.at)}`,
+              }),
+          el("div", { class: "subops" }, [
+            el("label", {}, [
+              el("input", {
+                class: "sw sw-enabled",
+                type: "checkbox",
+                checked: sub.enabled,
+                "aria-label": `${name} の新着チェック`,
+                onchange: async (event) => {
+                  Object.assign(sub, await jsend("PATCH", `/api/subscriptions/${sub.type}/${sub.id}`, { enabled: event.target.checked }));
+                  render();
+                },
+              }),
+              "新着チェック",
+            ]),
+            el("label", {}, [
+              el("input", {
+                class: "sw sw-include",
+                type: "checkbox",
+                checked: sub.includeExisting,
+                "aria-label": `${name} の登録前の動画も出す`,
+                onchange: async (event) => {
+                  Object.assign(sub, await jsend("PATCH", `/api/subscriptions/${sub.type}/${sub.id}`, { includeExisting: event.target.checked }));
+                  render();
+                },
+              }),
+              "登録前の動画も出す",
+            ]),
+            intervalSelect(sub),
+            el("span", { class: "spacer" }),
+            el(
+              "button",
+              {
+                type: "button",
+                class: "btn-outline refresh-btn",
+                onclick: async (event) => {
+                  event.target.closest("button").disabled = true;
+                  try {
+                    Object.assign(sub, await api(`/api/subscriptions/${sub.type}/${sub.id}/refresh`, { method: "POST" }));
+                  } finally {
+                    render();
+                  }
+                },
+              },
+              [icon("refresh"), "今すぐ取得"],
+            ),
+            el("button", {
+              type: "button",
+              class: "btn-flat delete-btn",
+              text: "登録解除",
+              onclick: async () => {
+                await api(`/api/subscriptions/${sub.type}/${sub.id}`, { method: "DELETE" });
+                subs = subs.filter((s) => s !== sub);
+                selected.delete(key);
+                render();
+              },
+            }),
+          ]),
+        ]),
+      ]),
+    ]);
+  }
+
+  function render() {
+    const shown = shownSubs();
+    const selectedShown = shown.filter((sub) => selected.has(keyOf(sub)));
+    countEl.textContent = String(shown.length);
+    setBadge(subs.reduce((sum, sub) => sum + sub.unwatchedCount, 0));
+    listEl.replaceChildren(...shown.map(subRow));
+    bar.dataset.selected = String(selectedShown.length > 0);
+    selCount.hidden = selectedShown.length === 0;
+    selCount.textContent = `${selectedShown.length} 件を選択中`;
+    for (const button of [batchEnable, batchDisable, batchDelete]) button.hidden = selectedShown.length === 0;
+    selectAll.checked = shown.length > 0 && selectedShown.length === shown.length;
+  }
+
+  async function load() {
+    [settings, subs] = await Promise.all([api("/api/settings"), api("/api/subscriptions")]);
+    staleLabel.textContent = `新着が ${settings.staleDays} 日ない登録だけ`;
+    render();
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const target = parseListUrl(urlInput.value);
+    if (target === null) {
+      urlError.textContent = "マイリスト・シリーズ・ユーザーの投稿動画の URL を入れてください";
+      urlError.hidden = false;
+      return;
+    }
+    urlError.hidden = true;
+    submitBtn.disabled = true;
+    try {
+      await jsend("PUT", `/api/subscriptions/${target.type}/${target.id}`, {});
+      urlInput.value = "";
+      await load();
+    } catch (error) {
+      const body = error.body;
+      urlError.textContent =
+        error.status === 502 && body
+          ? `取得に失敗しました（${body.status} ${body.code}）`
+          : "登録できませんでした";
+      urlError.hidden = false;
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  staleOnly.addEventListener("change", render);
+
+  selectAll.addEventListener("change", () => {
+    const shown = shownSubs();
+    if (selectAll.checked) for (const sub of shown) selected.add(keyOf(sub));
+    else for (const sub of shown) selected.delete(keyOf(sub));
+    render();
+  });
+
+  async function batch(action) {
+    const targets = [...selected].map((key) => {
+      const [type, id] = key.split(":");
+      return { type, id };
+    });
+    if (targets.length === 0) return;
+    if (action === "delete") {
+      const ok = await confirmDialog("登録解除します？", `${targets.length} 件の登録を解除します`, "登録解除");
+      if (!ok) return;
+    }
+    await jsend("POST", "/api/subscriptions/batch", { action, targets });
+    if (action === "delete") for (const key of targets.map((t) => `${t.type}:${t.id}`)) selected.delete(String(key));
+    await load();
+  }
+
+  batchEnable.addEventListener("click", () => batch("enable"));
+  batchDisable.addEventListener("click", () => batch("disable"));
+  batchDelete.addEventListener("click", () => batch("delete"));
+
+  refreshAllBtn.addEventListener("click", async () => {
+    refreshAllBtn.disabled = true;
+    try {
+      await api("/api/refresh", { method: "POST" });
+      setTimeout(load, 5000);
+    } finally {
+      setTimeout(() => {
+        refreshAllBtn.disabled = false;
+      }, 5000);
+    }
+  });
+
+  load();
+  return load;
+}
+
+/* 登録の動画 */
+
+function createSubscriptionVideos(type, id) {
+  const kindEl = document.getElementById("sv-kind");
+  const nameEl = document.getElementById("sv-name");
+  const mTitleEl = document.getElementById("sv-mtitle");
+  const extEl = document.getElementById("sv-ext");
+  const countEl = document.getElementById("sv-count");
+  const filterEl = document.getElementById("sv-filter");
+  const bodyEl = document.getElementById("sv-body");
+  const missingEl = document.getElementById("sv-missing");
+  const tableEl = document.getElementById("sv-table");
+
+  let sub = null;
+  let videos = [];
+  let filter = "all";
+
+  function updateCount() {
+    countEl.replaceChildren("未視聴 ", el("b", { class: "num strong", text: String(sub.unwatchedCount) }), ` / 全 ${sub.videoCount}`);
+  }
+
+  function setRowWatched(row, watched) {
+    row.dataset.watched = String(watched);
+    const button = row.querySelector(".statebtn");
+    button.setAttribute("aria-pressed", String(watched));
+    button.replaceChildren(...(watched ? [icon("checkSmall"), "視聴済み"] : ["未視聴"]));
+  }
+
+  function rowEl(video) {
+    const excluded = video.existing && !sub.includeExisting;
+    return el("tr", { class: "svrow", dataset: { vid: video.id, watched: String(video.watched) } }, [
+      el("td", { class: "c-state" }, [
+        el("div", { class: "stateline" }, [
+          el(
+            "button",
+            {
+              type: "button",
+              class: "statebtn",
+              "aria-pressed": String(video.watched),
+              title: "押して切り替え",
+              onclick: async () => {
+                const videoEl = videos.find((v) => v.id === video.id);
+                if (video.watched) {
+                  await api(`/api/watched/${video.id}`, { method: "DELETE" });
+                  videoEl.watched = false;
+                  sub.unwatchedCount += 1;
+                } else {
+                  await jsend("PUT", `/api/watched/${video.id}`);
+                  videoEl.watched = true;
+                  sub.unwatchedCount -= 1;
+                }
+                const row = bodyEl.querySelector(`tr[data-vid="${CSS.escape(video.id)}"]`);
+                if (row) setRowWatched(row, videoEl.watched);
+                updateCount();
+              },
+            },
+            [video.watched ? icon("checkSmall") : null, video.watched ? "視聴済み" : "未視聴"],
+          ),
+          excluded ? el("span", { class: "excluded", text: "対象外" }) : null,
+        ]),
+      ]),
+      el("td", { class: "c-thumb" }, [videoThumb(video, "thumb-sm")]),
+      el("td", { class: "c-title" }, [
+        el("a", {
+          class: "rowtitle",
+          href: watchUrl(video.id),
+          target: "_blank",
+          rel: "noopener",
+          dataset: { vid: video.id, title: video.title },
+          text: video.title,
+        }),
+      ]),
+      el("td", { class: "c-dur", text: fmtDuration(video.duration) }),
+      el("td", { class: "c-date datecell" }, [
+        fmtDateTime(video.registeredAt),
+        type === "mylist" && video.addedAt !== null ? el("div", { class: "added", text: `マイリスト ${fmtDateTime(video.addedAt)}` }) : null,
+      ]),
+    ]);
+  }
+
+  function render() {
+    updateCount();
+    bodyEl.replaceChildren(...videos.map(rowEl));
+  }
+
+  async function loadVideos() {
+    videos = await api(`/api/subscriptions/${type}/${id}/videos?state=${filter}`);
+    render();
+  }
+
+  async function load() {
+    try {
+      sub = await api(`/api/subscriptions/${type}/${id}`);
+    } catch (error) {
+      if (error.status === 404) {
+        missingEl.hidden = false;
+        tableEl.hidden = true;
+        countEl.hidden = true;
+        filterEl.hidden = true;
+      }
+      return;
+    }
+    missingEl.hidden = true;
+    tableEl.hidden = false;
+    countEl.hidden = false;
+    filterEl.hidden = false;
+    kindEl.textContent = KIND_KINDBADGE[type];
+    nameEl.textContent = sub.name || `${KIND_LABEL[type]} ${sub.id}`;
+    mTitleEl.textContent = sub.name || `${KIND_LABEL[type]} ${sub.id}`;
+    extEl.href = listUrl(type, sub.id);
+    await loadVideos();
+    updateBadge();
+  }
+
+  document.addEventListener("watched", (event) => {
+    const video = videos.find((v) => v.id === event.detail.videoId);
+    if (video !== undefined && !video.watched) {
+      video.watched = true;
+      sub.unwatchedCount = Math.max(0, sub.unwatchedCount - 1);
+      updateCount();
+    }
+  });
+
+  for (const button of filterEl.querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      if (filter === button.dataset.state) return;
+      filter = button.dataset.state;
+      for (const b of filterEl.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === button));
+      loadVideos();
+    });
+  }
+
+  load();
+  return load;
+}
+
+/* 履歴 */
+
+function createHistory() {
+  const histEl = document.getElementById("hist");
+  let views = [];
+
+  function render() {
+    const days = new Map();
+    const today = fmtDate(Date.now());
+    for (const view of views) {
+      const day = fmtDate(view.at);
+      if (!days.has(day)) days.set(day, []);
+      days.get(day).push(view);
+    }
+    histEl.replaceChildren(
+      ...[...days.entries()].map(([day, items]) =>
+        el("section", {}, [
+          el("h2", { text: day === today ? "今日" : day }),
+          el(
+            "ul",
+            {},
+            items.map((view) =>
+              el("li", { class: "histrow", dataset: { vid: view.videoId } }, [
+                el("div", { class: "histbody" }, [
+                  el("a", {
+                    class: "vtitle",
+                    href: watchUrl(view.videoId),
+                    target: "_blank",
+                    rel: "noopener",
+                    dataset: { vid: view.videoId, title: view.title },
+                    text: view.title,
+                  }),
+                  el("div", { class: "histmeta" }, [
+                    el("span", { class: "num", text: fmtClock(view.at) }),
+                    el("span", { class: view.source === "extension" ? "chip chip-ext" : "chip", text: view.source === "extension" ? "拡張" : "Web UI" }),
+                  ]),
+                ]),
+                el("button", {
+                  type: "button",
+                  class: "unwatchbtn",
+                  text: "未視聴に戻す",
+                  onclick: async (event) => {
+                    await api(`/api/watched/${view.videoId}`, { method: "DELETE" });
+                    const button = event.target.closest("button");
+                    button.disabled = true;
+                  },
+                }),
+              ]),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  async function load() {
+    views = await api("/api/views");
+    render();
+    updateBadge();
+  }
+
+  load();
+  return load;
+}
+
+/* 設定 */
+
+function createSettings() {
+  const intervalEl = document.getElementById("set-interval");
+  const staleEl = document.getElementById("set-stale");
+  const importBtn = document.getElementById("import-btn");
+  const importFile = document.getElementById("import-file");
+  const importMsg = document.getElementById("import-msg");
+  const wipeBtn = document.getElementById("wipe-btn");
+  const wipeDialog = document.getElementById("wipe");
+  let settings = null;
+
+  function apply(settings_) {
+    settings = settings_;
+    intervalEl.value = String(settings.defaultIntervalSec);
+    staleEl.value = String(settings.staleDays);
+  }
+
+  async function load() {
+    apply(await api("/api/settings"));
+    updateBadge();
+  }
+
+  async function patch(body) {
+    apply(await jsend("PATCH", "/api/settings", body));
+  }
+
+  intervalEl.addEventListener("change", () => patch({ defaultIntervalSec: Number(intervalEl.value) }));
+  staleEl.addEventListener("change", () => patch({ staleDays: Number(staleEl.value) }));
+
+  importBtn.addEventListener("click", () => importFile.click());
+
+  importFile.addEventListener("change", async () => {
+    const file = importFile.files[0];
+    importFile.value = "";
+    if (file === undefined) return;
+    try {
+      const counts = await jsend("POST", "/api/import", JSON.parse(await file.text()));
+      importMsg.className = "okmsg";
+      importMsg.textContent = `登録 ${counts.subscriptions}・視聴済み ${counts.watched}・履歴 ${counts.views} 件を取り込みました`;
+    } catch {
+      importMsg.className = "errbox";
+      importMsg.textContent = "読み込めないファイルです";
+    }
+    importMsg.hidden = false;
+  });
+
+  wipeBtn.addEventListener("click", () => wipeDialog.showModal());
+
+  wipeDialog.addEventListener("close", async () => {
+    const ok = wipeDialog.returnValue === "ok";
+    wipeDialog.returnValue = "";
+    if (!ok) return;
+    await api("/api/data", { method: "DELETE" });
+    importMsg.hidden = true;
+    await load();
+  });
+
+  load();
+  return load;
+}
+
+/* 起動 */
+
+const screen = document.body.dataset.screen;
+let reload = null;
+if (screen === "unwatched") reload = createUnwatched();
+else if (screen === "subscriptions") reload = createSubscriptions();
+else if (screen === "subscription-videos") reload = createSubscriptionVideos(...location.pathname.match(/^\/subscriptions\/(mylist|series|user)\/([^/]+)/).slice(1));
+else if (screen === "history") reload = createHistory();
+else if (screen === "settings") reload = createSettings();
+
+function silentReload() {
+  if (document.querySelector("dialog[open]") !== null) return;
+  Promise.resolve(reload()).catch(() => {});
+}
+
+setInterval(() => {
+  if (!document.hidden) silentReload();
+}, 60000);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") silentReload();
+});

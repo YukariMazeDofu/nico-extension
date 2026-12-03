@@ -3,3 +3,5 @@ node_modules/
 .wxt/
 .mcp.json
 .local-delegate.json
+server/dist/
+__pycache__/
