@@ -14,6 +14,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 
 - CSS は `light-dark()` とネイティブの nesting をそのまま出力する（`vite.build.cssTarget: 'chrome123'`）。変換先を指定しないと、lightningcss が `light-dark()` を空白 1 文字を値にする変数（space toggle）に変換し、Dark Reader が有効な Chrome でオーバーレイの背景色と文字色が消える。
 - 通信はすべて content script の `fetch` と hls.js の XHR で、`www.nicovideo.jp` のオリジンから行う。Cookie と CORS の条件は公式プレイヤーと同じ。
+- 同期サーバーへの通信も content script の `fetch` で、`www.nicovideo.jp` のオリジンから行う。同期サーバーが CORS で `https://www.nicovideo.jp` を許す。`host_permissions` には足さない。
 
 ## 層とモジュール
 
@@ -36,8 +37,11 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | コメント | `lib/comment/ng.ts`・`heatmap.ts` | 共有 NG レベル、盛り上がりの振り分け |
 | 共通 | `lib/settings.ts` | `storage.local` の設定と `bindSetting` |
 | 共通 | `lib/resume.ts` | 前回の再生位置の記録（読み書き、1,000 件の上限、すべて消す）と、開いたときの再生の位置（URL の `from`・設定・記録から決める） |
+| 未視聴リスト | `lib/sync/target.ts` | 一覧のページの URL から登録の種類と ID を取る |
+| 未視聴リスト | `lib/sync/client.ts` | 同期サーバーの API の呼び出し（`local:syncServer` の URL、型は `server/src/types.ts`） |
+| 未視聴リスト | `lib/sync/views.ts` | 履歴の送信と、`local:pendingViews` への溜め・送り直し |
 | 共通 | `lib/log.ts` | `[nico-ext]` 付きのログ（`log.debug`・`info`・`warn`・`error`） |
-| UI | `entrypoints/overlay.content/index.ts` | リンクのクリック・直接開いたときの起動、オーバーレイの生成と片付け、Esc、訪問済み |
+| UI | `entrypoints/overlay.content/index.ts` | リンクのクリック・直接開いたときの起動、オーバーレイの生成と片付け、Esc、訪問済み、登録ボタンの組み立て |
 | UI | `controls.ts` | 上段・動画とコントロール・右パネルの組み立て、コントロールのバー |
 | UI | `player.ts` | hls.js・画質・エラーからの復帰・視聴イベントの送信 |
 | UI | `comments.ts`・`clock.ts` | コメント層（動画の枠への追従、`requestAnimationFrame`、表示 ON/OFF、共有 NG レベル） |
@@ -49,6 +53,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | UI | `like.ts` | 右パネルのいいね！の欄（ボタンとお礼メッセージ） |
 | UI | `post.ts` | コメントの投稿欄 |
 | UI | `theme.ts` | テーマの切り替え |
+| UI | `subscribe.ts` | 登録ボタン（一覧のページへの追従、状態、オーバーレイを開いている間は隠す） |
 | UI | `dom.ts`・`format.ts`・`icons.ts` | 要素の生成、時刻・日時・件数の書式、アイコン |
 | UI | `style.css` | オーバーレイの CSS |
 
@@ -64,6 +69,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
     - 共有 NG レベルで絞ったスレッド → コメント一覧（`comment-list.ts`）、`toSpec` → `layoutComments` → `CommentTimeline` → WebGL の描画器。
     - 絞る前のスレッドと `voltageZone.heatmap` → シークバー（`heatmap.ts`）。
 1. 投稿のあとは `comments.ts` の `reload` でコメントを取り直し、上の流れをやり直す。共有 NG レベルの変更では取り直さずに並べ直す。
+1. `player.ts` は `WatchContext` を得たら `lib/sync/views.ts` に履歴を渡す。
 1. 閉じると `onRemove` で `abort()` する。`signal` に登録した動画のイベント・設定の追従・`ResizeObserver` が外れ、hls.js を止め、視聴イベントの `end` を送り、WebGL の資源を捨てる。
 
 ## コメントの描画
@@ -89,6 +95,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 - `bindSetting(setting, apply, signal)` は保存された値を `apply` に渡し、以後の変更（ほかのタブと同じタブ）にも追従する。`signal` の abort で追従をやめる。
 - `local:player`（音量・ミュート・再生速度・画質）は開いたときに読み、変えたら保存する。ほかのタブでの変更には追従しない。
 - `local:resume`（前回の再生位置）は全動画の記録を 1 つの値に持つ。開いたときに読み、書くたびに読み直して書き換える。
+- `local:pendingViews`（送れなかった履歴）は `local:resume` と同じく、書くたびに読み直して書き換える。
 
 ## ログ
 

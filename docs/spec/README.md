@@ -1,6 +1,6 @@
 # 仕様書
 
-拡張が何をするかと、拡張が使うニコニコ動画の仕組みを定める。実装は仕様書に合わせる。
+拡張と同期サーバーが何をするかと、それらが使うニコニコ動画の仕組みを定める。実装は仕様書に合わせる。
 
 | 種類 | 文書 | 内容 |
 | --- | --- | --- |
@@ -15,6 +15,10 @@
 | ニコニコの仕組み | [niconico/comment-render.md](niconico/comment-render.md) | コマンド・配置の基準値・ニコスクリプト |
 | ニコニコの仕組み | [niconico/like.md](niconico/like.md) | いいね！・取り消しと開いたときの状態、お礼メッセージ |
 | ニコニコの仕組み | [niconico/web-ui.md](niconico/web-ui.md) | 公式の配色のトークン・訪問済み（`:visited`）の見た目 |
+| ニコニコの仕組み | [niconico/lists.md](niconico/lists.md) | マイリスト・シリーズ・ユーザーの投稿動画のページの URL と一覧の API |
+| 同期サーバー | [server/requirements.md](server/requirements.md) | 前提・機能と状態・対象外 |
+| 同期サーバー | [server/behavior.md](server/behavior.md) | 登録・一覧の取得・視聴済みと履歴・書き出しと取り込み・Web UI・API と、それぞれの確かめ方 |
+| 同期サーバー | [server/architecture.md](server/architecture.md) | 依存・モジュール・DB・環境変数・本番のビルド・コンテナ・検証 |
 
 `niconico/` には、実測と公式の JS バンドルで確かめた事実と、拡張がそれをどう使うかを書く。各節の末尾には次を書く。
 
@@ -28,6 +32,7 @@
 機能の追加・変更は、仕様書を先に直してから実装する。仕様書と実装は同じ PR に入れる。
 
 1. `feature/*` ブランチの最初のコミットで仕様書を直す。
+    - 同期サーバーの変更は、`extension/` の代わりに `server/` の同じ名前の文書を直す。
     - 作るものが変わるなら `extension/requirements.md` の機能の表を直す。
     - 動作を `extension/behavior.md` に書き、節の末尾に **確かめ方**（プローブと見る値、または実機の Chrome で見ること）を書く。
     - 設計が変わるなら `extension/architecture.md` を直す。
@@ -68,6 +73,10 @@
 | 直接開く | `/watch/{動画 ID}` をページ遷移で開くこと（アドレスバー・外部サイトのリンク・新しいタブなど） |
 | プローブ | 拡張を読み込んだ headless Chromium で動作を確かめるスクリプト（`scripts/*_probe.py`） |
 | 実機の Chrome | 拡張を読み込み、ニコニコ動画にログインした Chrome。GPU で描画する |
+| 同期サーバー | `server/` のサーバー。未視聴リストの登録・視聴済み・履歴を持ち、Web UI を出す。tailnet の中で HTTPS で使う |
+| 未視聴リスト | 登録したマイリスト・シリーズ・ユーザーの投稿動画のうち、視聴済みでない動画の一覧。同期サーバーの Web UI に出す |
+| 登録 | 未視聴リストの対象にしたマイリスト・シリーズ・ユーザーの投稿動画 |
+| 履歴 | 拡張か Web UI で動画を開いた記録。同期サーバーに持つ。公式の視聴履歴とは別 |
 
 ## 調べ直す手順
 
@@ -106,6 +115,9 @@
 1. 自分の投稿をニコれるか。
 1. いいね！していない動画で、お礼メッセージの取得（`GET /v1/users/me/likes/items`）が何を返すか。
 1. コメント描画に関するドワンゴの特許の扱い。[niconicomments](https://github.com/xpadev-net/niconicomments) の README に、抵触しうる旨の注意書きがある。
+1. `www.nicovideo.jp` の content script から tailnet のアドレス（`100.64.0.0/10`）の同期サーバーへの `fetch` に、Chrome の Local Network Access の許可が要るか。
+1. 非公開のマイリストを Cookie なしで取ったときの応答。
+1. 公式の視聴履歴の API のパス（`nvapi /v1/users/me/watch/history` は 404）。
 
 ## 症状から節への逆引き
 
@@ -131,6 +143,9 @@
 | シークバーの帯に色が付かない | [nvcomment.md](niconico/nvcomment.md#voltagezone) |
 | 配色が公式と合わない | [web-ui.md](niconico/web-ui.md#配色) |
 | 開いた動画のリンクが訪問済みの見た目にならない | [web-ui.md](niconico/web-ui.md#訪問済みの見た目) |
+| 一覧のページに登録ボタンが出ない | [lists.md](niconico/lists.md#ページ) |
+| 登録ボタンが「同期サーバーに接続できません」 | [behavior.md](extension/behavior.md#同期サーバーの設定未実装) |
+| Web UI の登録の欄に失敗の内容が残る | [lists.md](niconico/lists.md#api)・[server/behavior.md](server/behavior.md#一覧の取得未実装) |
 | `/watch/` を直接開くと公式プレイヤーになる | [behavior.md](extension/behavior.md#直接開く) |
 | オーバーレイの上にページの要素が出る | [behavior.md](extension/behavior.md#オーバーレイ) |
 | プローブが失敗する | [testing.md](extension/testing.md) |
