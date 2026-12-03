@@ -1,0 +1,11 @@
+.git
+.claude
+.output
+.wxt
+.mcp.json
+.local-delegate.json
+node_modules
+**/node_modules
+server/dist
+__pycache__
+**/__pycache__

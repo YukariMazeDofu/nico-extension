@@ -1,4 +1,4 @@
-// 本番のビルド。サーバーを 1 つのファイルに束ね、Web UI のスクリプトと CSS を縮んでハッシュ付きの名前で
+// 本番のビルド。サーバーと死活の確認を 1 つのファイルに束ね、Web UI のスクリプトと CSS を縮んでハッシュ付きの名前で
 // `dist/public/` に出し、`.br` と `.gz` も作る。ハッシュ付きの名前は esbuild の `define` でサーバーに渡す。
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -56,4 +56,18 @@ await build({
   sourcemap: false,
 });
 
-console.log(`dist/server.mjs js=${js} css=${css}`);
+await build({
+  entryPoints: [join(root, "src", "healthcheck.ts")],
+  outfile: join(dist, "healthcheck.mjs"),
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node26",
+  minifySyntax: true,
+  minifyWhitespace: true,
+  treeShaking: true,
+  legalComments: "none",
+  sourcemap: false,
+});
+
+console.log(`dist/server.mjs dist/healthcheck.mjs js=${js} css=${css}`);

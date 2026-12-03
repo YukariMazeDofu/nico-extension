@@ -364,6 +364,7 @@ def main() -> None:
 
         # --- 書き出しと取り込み ---
         before_counts = {k: s["videoCount"] for k, s in subs_of(api).items()}
+        settings_before = api.json("GET", "/api/settings")[1]
         status, headers, body = api.call("GET", "/api/export")
         exported = json.loads(body)
         disposition = headers.get("content-disposition", "")
@@ -371,7 +372,7 @@ def main() -> None:
         check(
             "書き出しの形・ファイル名・ダウンロード指示",
             status == 200 and filename_ok and exported["format"] == "nico-list" and exported["version"] == 1
-            and exported["settings"]["defaultIntervalSec"] == 21600 and len(exported["subscriptions"]) == 4,
+            and exported["settings"] == settings_before and len(exported["subscriptions"]) == 4,
         )
         api.json("DELETE", "/api/data")
         empty_subs = api.json("GET", "/api/subscriptions")[1]

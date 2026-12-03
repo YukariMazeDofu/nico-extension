@@ -1,0 +1,24 @@
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # ホストで設定した値だけを渡す。
+    environment:
+      - MIN_INTERVAL_SEC
+      - SCHEDULER_TICK_SEC
+    ports: ["127.0.0.1:21480:21480"]
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "/app/dist/healthcheck.mjs"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  data:

@@ -125,4 +125,4 @@ mise exec -- pnpm dev       # node src/main.ts（DB_PATH を一時ディレク�
 - どちらも `run_probes.sh` に入れず、単独で流す。
 - サーバーへの通信（Python と Chromium）は、環境変数 `HTTPS_PROXY` があってもプロキシを通さない。
 - ネットワークの許可が要る環境では `nvapi.nicovideo.jp`・`*.nimg.jp` を許可する。
-- コンテナは、Docker のあるホストで `docker compose -f server/compose.yaml up --build` で起動し、`server_probe.py --url http://127.0.0.1:21480` を流す。あわせて `docker inspect` の `State.Health.Status` が `healthy`、`HostConfig.ReadonlyRootfs` が `true` であることを見る。
+- コンテナは、Docker のあるホストで `MIN_INTERVAL_SEC=1 SCHEDULER_TICK_SEC=1 docker compose -f server/compose.yaml up --build` で起動し（`compose.yaml` はこの 2 つをホストで設定したときだけ渡す）、`server_probe.py --url http://127.0.0.1:21480` を流す。あわせて `docker inspect` の `State.Health.Status` が `healthy`、`HostConfig.ReadonlyRootfs` が `true` であることを見る。
