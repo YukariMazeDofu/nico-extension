@@ -115,7 +115,6 @@
 1. 自分の投稿をニコれるか。
 1. いいね！していない動画で、お礼メッセージの取得（`GET /v1/users/me/likes/items`）が何を返すか。
 1. コメント描画に関するドワンゴの特許の扱い。[niconicomments](https://github.com/xpadev-net/niconicomments) の README に、抵触しうる旨の注意書きがある。
-1. 拡張の service worker から tailnet のアドレス（`100.64.0.0/10`）の同期サーバーへの `fetch` が、Local Network Access の許可なしに通るか。
 1. 非公開のマイリストを Cookie なしで取ったときの応答。
 1. 公式の視聴履歴の API のパス（`nvapi /v1/users/me/watch/history` は 404）。
 
@@ -144,8 +143,8 @@
 | 配色が公式と合わない | [web-ui.md](niconico/web-ui.md#配色) |
 | 開いた動画のリンクが訪問済みの見た目にならない | [web-ui.md](niconico/web-ui.md#訪問済みの見た目) |
 | 一覧のページに登録ボタンが出ない | [lists.md](niconico/lists.md#ページ) |
-| 登録ボタンが「同期サーバーに接続できません」 | [behavior.md](extension/behavior.md#同期サーバーの設定未実装) |
-| Web UI の登録の欄に失敗の内容が残る | [lists.md](niconico/lists.md#api)・[server/behavior.md](server/behavior.md#一覧の取得未実装) |
+| 登録ボタンが「同期サーバーに接続できません」 | [behavior.md](extension/behavior.md#同期サーバーの設定) |
+| Web UI の登録の欄に失敗の内容が残る | [lists.md](niconico/lists.md#api)・[server/behavior.md](server/behavior.md#一覧の取得) |
 | `/watch/` を直接開くと公式プレイヤーになる | [behavior.md](extension/behavior.md#直接開く) |
 | オーバーレイの上にページの要素が出る | [behavior.md](extension/behavior.md#オーバーレイ) |
 | プローブが失敗する | [testing.md](extension/testing.md) |

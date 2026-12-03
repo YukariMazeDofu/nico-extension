@@ -119,8 +119,8 @@ mise exec -- pnpm dev       # node src/main.ts（DB_PATH を一時ディレク�
 
 | プローブ | 確かめること |
 | --- | --- |
-| `scripts/server_probe.py [--url <URL>]` | 一時ディレクトリの DB で `pnpm dev` のサーバーを起動し（`--url` を渡したときは起動せずにその URL を使う）、[登録](behavior.md#登録未実装)・[一覧の取得](behavior.md#一覧の取得未実装)・[視聴済みと履歴](behavior.md#視聴済みと履歴未実装)・[書き出しと取り込み](behavior.md#書き出しと取り込み未実装)・[API](behavior.md#api未実装) の確かめ方 |
-| `scripts/webui_probe.py [--url <URL>]` | 同じくサーバーの Web UI を headless Chromium で開き、[Web UI](behavior.md#web-ui未実装) の確かめ方 |
+| `scripts/server_probe.py [--url <URL>]` | 一時ディレクトリの DB で `pnpm dev` のサーバーを起動し（`--url` を渡したときは起動せずにその URL を使う）、[登録](behavior.md#登録)・[一覧の取得](behavior.md#一覧の取得)・[視聴済みと履歴](behavior.md#視聴済みと履歴)・[書き出しと取り込み](behavior.md#書き出しと取り込み)・[API](behavior.md#api) の確かめ方 |
+| `scripts/webui_probe.py [--url <URL>]` | 同じくサーバーの Web UI を headless Chromium で開き、[Web UI](behavior.md#web-ui) の確かめ方 |
 
 - どちらも `run_probes.sh` に入れず、単独で流す。
 - サーバーへの通信（Python と Chromium）は、環境変数 `HTTPS_PROXY` があってもプロキシを通さない。

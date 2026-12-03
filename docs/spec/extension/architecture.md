@@ -15,7 +15,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 
 - CSS は `light-dark()` とネイティブの nesting をそのまま出力する（`vite.build.cssTarget: 'chrome123'`）。変換先を指定しないと、lightningcss が `light-dark()` を空白 1 文字を値にする変数（space toggle）に変換し、Dark Reader が有効な Chrome でオーバーレイの背景色と文字色が消える。
 - ニコニコ動画への通信はすべて content script の `fetch` と hls.js の XHR で、`www.nicovideo.jp` のオリジンから行う。Cookie と CORS の条件は公式プレイヤーと同じ。
-- 同期サーバーへの通信は service worker の `fetch` で、拡張のオリジンから行う。`www.nicovideo.jp` のオリジンからの tailnet のアドレスへの `fetch` は、Local Network Access の許可がないと応答を返さない。
+- 同期サーバーへの通信は service worker の `fetch` で、拡張のオリジンから行う。`www.nicovideo.jp` のオリジンからの tailnet のアドレスへの `fetch` は、Local Network Access の許可がないと応答を返さない。service worker の `fetch` は許可なしで通る（2026-12-03、Windows の Chrome で確認）。
     - content script が `browser.runtime.sendMessage` で `{method, path, body}` を送り、service worker が `local:syncServer` の URL に `path` を付けて送り、`{status, body}` か `{error}` を返す。`path` は `/api/` で始まるものだけを受け付ける。
     - 1 つの通信は 10 秒で打ち切り、`{error}` を返す。
 - ルートの `tsconfig.json` は `server` を除く。拡張は `server/src/types.ts` を `import type` で読む。
