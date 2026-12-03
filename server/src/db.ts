@@ -1,0 +1,701 @@
+// SQLite のスキーマの作成と読み書き。prepared statement は起動時に 1 回だけ作る。
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { ExportData, ListType, Settings, Subscription, UnwatchedGroup, Video, View } from "./types.ts";
+
+export const DEFAULT_SETTINGS: Settings = { defaultIntervalSec: 3600, staleDays: 180 };
+
+const DDL = `
+CREATE TABLE accounts (
+  id TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE settings (
+  account_id TEXT PRIMARY KEY,
+  default_interval_sec INTEGER NOT NULL,
+  stale_days INTEGER NOT NULL
+);
+CREATE TABLE subscriptions (
+  account_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  list_id TEXT NOT NULL,
+  include_existing INTEGER NOT NULL,
+  enabled INTEGER NOT NULL,
+  interval_sec INTEGER,
+  created_at INTEGER NOT NULL,
+  baseline_at INTEGER,
+  PRIMARY KEY (account_id, type, list_id)
+);
+CREATE TABLE watched (
+  account_id TEXT NOT NULL,
+  video_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (account_id, video_id)
+);
+CREATE TABLE views (
+  account_id TEXT NOT NULL,
+  video_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  source TEXT NOT NULL,
+  PRIMARY KEY (account_id, video_id, at)
+);
+CREATE TABLE lists (
+  type TEXT NOT NULL,
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  fetched_at INTEGER,
+  next_fetch_at INTEGER,
+  latest_item_at INTEGER,
+  error_status INTEGER,
+  error_code TEXT,
+  error_at INTEGER,
+  PRIMARY KEY (type, id)
+);
+CREATE TABLE list_items (
+  type TEXT NOT NULL,
+  list_id TEXT NOT NULL,
+  video_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  added_at INTEGER,
+  first_seen_at INTEGER NOT NULL,
+  PRIMARY KEY (type, list_id, video_id),
+  FOREIGN KEY (type, list_id) REFERENCES lists (type, id) ON DELETE CASCADE
+);
+CREATE TABLE videos (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  duration INTEGER NOT NULL,
+  registered_at INTEGER NOT NULL,
+  thumbnail_url TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_subscriptions_list ON subscriptions (type, list_id);
+CREATE INDEX idx_list_items_video ON list_items (video_id);
+CREATE INDEX idx_lists_next_fetch ON lists (next_fetch_at);
+CREATE INDEX idx_views_account_at ON views (account_id, at);
+`;
+
+type Row = Record<string, unknown>;
+
+function text(v: unknown): string {
+  return String(v);
+}
+
+function intOrNull(v: unknown): number | null {
+  return v === null || v === undefined ? null : Number(v);
+}
+
+export interface VideoInfo {
+  id: string;
+  title: string;
+  duration: number;
+  registeredAt: number;
+  thumbnailUrl: string;
+}
+
+export interface NewSubscription {
+  type: ListType;
+  id: string;
+  includeExisting: boolean;
+  enabled: boolean;
+  intervalSec: number | null;
+  createdAt: number;
+}
+
+export interface SubscriptionPatch {
+  includeExisting?: boolean;
+  enabled?: boolean;
+  intervalSec?: number | null;
+}
+
+export interface FullFetchResult {
+  type: ListType;
+  id: string;
+  name: string;
+  now: number;
+  latestItemAt: number | null;
+  videos: VideoInfo[];
+  items: { videoId: string; position: number; addedAt: number | null }[];
+}
+
+export interface UserFetchResult {
+  id: string;
+  name: string;
+  now: number;
+  videos: VideoInfo[];
+  newVideoIds: string[];
+}
+
+export interface ImportResult {
+  subscriptions: number;
+  watched: number;
+  views: number;
+  added: { type: ListType; id: string }[];
+}
+
+interface SubInternal {
+  subscription: Subscription;
+  baselineAt: number | null;
+}
+
+const SUB_SELECT = `
+SELECT s.type AS type, s.list_id AS list_id, s.include_existing AS include_existing, s.enabled AS enabled,
+       s.interval_sec AS interval_sec, s.created_at AS created_at, s.baseline_at AS baseline_at,
+       l.name AS name, l.fetched_at AS fetched_at, l.next_fetch_at AS next_fetch_at, l.latest_item_at AS latest_item_at,
+       l.error_status AS error_status, l.error_code AS error_code, l.error_at AS error_at,
+       (SELECT COUNT(*) FROM list_items li WHERE li.type = s.type AND li.list_id = s.list_id) AS video_count,
+       (SELECT COUNT(*) FROM list_items li
+          WHERE li.type = s.type AND li.list_id = s.list_id AND s.baseline_at IS NOT NULL
+            AND (s.include_existing = 1 OR li.first_seen_at > s.baseline_at)
+            AND NOT EXISTS (SELECT 1 FROM watched w WHERE w.account_id = s.account_id AND w.video_id = li.video_id)
+       ) AS unwatched_count
+FROM subscriptions s LEFT JOIN lists l ON l.type = s.type AND l.id = s.list_id`;
+
+const VIDEO_SELECT = `
+SELECT li.video_id AS video_id, li.added_at AS added_at, li.first_seen_at AS first_seen_at,
+       v.title AS title, v.duration AS duration, v.registered_at AS registered_at, v.thumbnail_url AS thumbnail_url,
+       (SELECT COUNT(*) FROM watched w WHERE w.account_id = ?1 AND w.video_id = li.video_id) AS watched_count
+FROM list_items li JOIN videos v ON v.id = li.video_id
+WHERE li.type = ?2 AND li.list_id = ?3`;
+
+export class Db {
+  private db: DatabaseSync;
+
+  private readonly pingSelect: StatementSync;
+  private readonly accountsIns: StatementSync;
+  private readonly settingsIns: StatementSync;
+  private readonly settingsGet: StatementSync;
+  private readonly settingsSet: StatementSync;
+
+  private readonly subIns: StatementSync;
+  private readonly subExists: StatementSync;
+  private readonly subGet: StatementSync;
+  private readonly subAll: StatementSync;
+  private readonly subSetInclude: StatementSync;
+  private readonly subSetEnabled: StatementSync;
+  private readonly subSetInterval: StatementSync;
+  private readonly subDel: StatementSync;
+  private readonly subDelAccount: StatementSync;
+  private readonly subEnabledLists: StatementSync;
+  private readonly subExport: StatementSync;
+  private readonly baselineSet: StatementSync;
+
+  private readonly watchedIns: StatementSync;
+  private readonly watchedExists: StatementSync;
+  private readonly watchedDel: StatementSync;
+  private readonly watchedDelAccount: StatementSync;
+  private readonly watchedExport: StatementSync;
+
+  private readonly viewIns: StatementSync;
+  private readonly viewsList: StatementSync;
+  private readonly viewsListBefore: StatementSync;
+  private readonly viewsDelAccount: StatementSync;
+  private readonly viewsExport: StatementSync;
+
+  private readonly listRow: StatementSync;
+  private readonly listDue: StatementSync;
+  private readonly listAll: StatementSync;
+  private readonly listUpsertFetch: StatementSync;
+  private readonly listErrorSet: StatementSync;
+  private readonly listDelOrphan: StatementSync;
+  private readonly listsDelOrphans: StatementSync;
+  private readonly nextMin: StatementSync;
+  private readonly nextSet: StatementSync;
+
+  private readonly itemFirstSeen: StatementSync;
+  private readonly itemDelAll: StatementSync;
+  private readonly itemIns: StatementSync;
+  private readonly itemSetPos: StatementSync;
+  private readonly itemIds: StatementSync;
+  private readonly itemPositionSource: StatementSync;
+  private readonly itemLatest: StatementSync;
+
+  private readonly videoUpsert: StatementSync;
+
+  private readonly videosAll: StatementSync;
+  private readonly videosUnwatchedNew: StatementSync;
+  private readonly videosWatched: StatementSync;
+  private readonly unwatchedNew: StatementSync;
+  private readonly unwatchedOld: StatementSync;
+
+  private readonly subForList: StatementSync;
+
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    const p = (sql: string) => db.prepare(sql);
+    this.pingSelect = p("SELECT 1 AS ok");
+    this.accountsIns = p("INSERT INTO accounts (id, created_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING");
+    this.settingsIns = p(
+      "INSERT INTO settings (account_id, default_interval_sec, stale_days) VALUES (?, ?, ?) ON CONFLICT (account_id) DO NOTHING",
+    );
+    this.settingsGet = p("SELECT default_interval_sec, stale_days FROM settings WHERE account_id = ?");
+    this.settingsSet = p(
+      "INSERT INTO settings (account_id, default_interval_sec, stale_days) VALUES (?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET default_interval_sec = excluded.default_interval_sec, stale_days = excluded.stale_days",
+    );
+
+    this.subIns = p(
+      "INSERT INTO subscriptions (account_id, type, list_id, include_existing, enabled, interval_sec, created_at, baseline_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT (account_id, type, list_id) DO NOTHING",
+    );
+    this.subExists = p("SELECT 1 AS ok FROM subscriptions WHERE account_id = ? AND type = ? AND list_id = ?");
+    this.subForList = p("SELECT 1 AS ok FROM subscriptions WHERE type = ? AND list_id = ? LIMIT 1");
+    this.subGet = p(`${SUB_SELECT} WHERE s.account_id = ? AND s.type = ? AND s.list_id = ?`);
+    this.subAll = p(`${SUB_SELECT} WHERE s.account_id = ? ORDER BY s.created_at`);
+    this.subSetInclude = p("UPDATE subscriptions SET include_existing = ? WHERE account_id = ? AND type = ? AND list_id = ?");
+    this.subSetEnabled = p("UPDATE subscriptions SET enabled = ? WHERE account_id = ? AND type = ? AND list_id = ?");
+    this.subSetInterval = p("UPDATE subscriptions SET interval_sec = ? WHERE account_id = ? AND type = ? AND list_id = ?");
+    this.subDel = p("DELETE FROM subscriptions WHERE account_id = ? AND type = ? AND list_id = ?");
+    this.subDelAccount = p("DELETE FROM subscriptions WHERE account_id = ?");
+    this.subEnabledLists = p("SELECT DISTINCT type, list_id FROM subscriptions WHERE enabled = 1");
+    this.subExport = p(
+      "SELECT type, list_id, include_existing, enabled, interval_sec, created_at FROM subscriptions WHERE account_id = ? ORDER BY created_at",
+    );
+    this.baselineSet = p("UPDATE subscriptions SET baseline_at = ? WHERE type = ? AND list_id = ? AND baseline_at IS NULL");
+
+    this.watchedIns = p(
+      "INSERT INTO watched (account_id, video_id, at) VALUES (?, ?, ?) ON CONFLICT (account_id, video_id) DO UPDATE SET at = excluded.at",
+    );
+    this.watchedExists = p("SELECT 1 AS ok FROM watched WHERE account_id = ? AND video_id = ?");
+    this.watchedDel = p("DELETE FROM watched WHERE account_id = ? AND video_id = ?");
+    this.watchedDelAccount = p("DELETE FROM watched WHERE account_id = ?");
+    this.watchedExport = p("SELECT video_id, at FROM watched WHERE account_id = ?");
+
+    this.viewIns = p("INSERT OR IGNORE INTO views (account_id, video_id, at, title, source) VALUES (?, ?, ?, ?, ?)");
+    this.viewsList = p("SELECT video_id, title, at, source FROM views WHERE account_id = ? ORDER BY at DESC LIMIT ?");
+    this.viewsListBefore = p(
+      "SELECT video_id, title, at, source FROM views WHERE account_id = ? AND at < ? ORDER BY at DESC LIMIT ?",
+    );
+    this.viewsDelAccount = p("DELETE FROM views WHERE account_id = ?");
+    this.viewsExport = p("SELECT video_id, title, at, source FROM views WHERE account_id = ?");
+
+    this.listRow = p("SELECT fetched_at, error_at FROM lists WHERE type = ? AND id = ?");
+    this.listDue = p(
+      "SELECT type, id FROM lists WHERE next_fetch_at IS NOT NULL AND next_fetch_at <= ? ORDER BY next_fetch_at",
+    );
+    this.listAll = p("SELECT type, id FROM lists");
+    this.listUpsertFetch = p(
+      `INSERT INTO lists (type, id, name, fetched_at, next_fetch_at, latest_item_at) VALUES (?, ?, ?, ?, NULL, ?)
+       ON CONFLICT (type, id) DO UPDATE SET name = excluded.name, fetched_at = excluded.fetched_at,
+         latest_item_at = excluded.latest_item_at, error_status = NULL, error_code = NULL, error_at = NULL`,
+    );
+    this.listErrorSet = p(
+      `INSERT INTO lists (type, id, name, error_status, error_code, error_at) VALUES (?, ?, '', ?, ?, ?)
+       ON CONFLICT (type, id) DO UPDATE SET error_status = excluded.error_status, error_code = excluded.error_code, error_at = excluded.error_at`,
+    );
+    this.listDelOrphan = p(
+      "DELETE FROM lists WHERE type = ? AND id = ? AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.type = lists.type AND s.list_id = lists.id)",
+    );
+    this.listsDelOrphans = p(
+      "DELETE FROM lists WHERE NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.type = lists.type AND s.list_id = lists.id)",
+    );
+    this.nextMin = p(
+      "SELECT MIN(COALESCE(s.interval_sec, st.default_interval_sec)) AS iv FROM subscriptions s JOIN settings st ON st.account_id = s.account_id WHERE s.type = ? AND s.list_id = ? AND s.enabled = 1",
+    );
+    this.nextSet = p("UPDATE lists SET next_fetch_at = ? WHERE type = ? AND id = ?");
+
+    this.itemFirstSeen = p("SELECT video_id, first_seen_at FROM list_items WHERE type = ? AND list_id = ?");
+    this.itemDelAll = p("DELETE FROM list_items WHERE type = ? AND list_id = ?");
+    this.itemIns = p(
+      "INSERT INTO list_items (type, list_id, video_id, position, added_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    this.itemSetPos = p("UPDATE list_items SET position = ? WHERE type = ? AND list_id = ? AND video_id = ?");
+    this.itemIds = p("SELECT video_id FROM list_items WHERE type = ? AND list_id = ?");
+    this.itemPositionSource = p(
+      "SELECT li.video_id AS video_id, v.registered_at AS registered_at FROM list_items li JOIN videos v ON v.id = li.video_id WHERE li.type = ? AND li.list_id = ?",
+    );
+    this.itemLatest = p(
+      "SELECT MAX(v.registered_at) AS m FROM list_items li JOIN videos v ON v.id = li.video_id WHERE li.type = ? AND li.list_id = ?",
+    );
+
+    this.videoUpsert = p(
+      `INSERT INTO videos (id, title, duration, registered_at, thumbnail_url, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET title = excluded.title, duration = excluded.duration,
+         registered_at = excluded.registered_at, thumbnail_url = excluded.thumbnail_url, updated_at = excluded.updated_at`,
+    );
+
+    this.videosAll = p(`${VIDEO_SELECT} ORDER BY li.position`);
+    this.videosUnwatchedNew = p(
+      `${VIDEO_SELECT} AND ? IS NOT NULL AND (? = 1 OR li.first_seen_at > ?)
+       AND NOT EXISTS (SELECT 1 FROM watched w2 WHERE w2.account_id = ? AND w2.video_id = li.video_id)
+       ORDER BY li.position`,
+    );
+    this.videosWatched = p(
+      `${VIDEO_SELECT} AND EXISTS (SELECT 1 FROM watched w2 WHERE w2.account_id = ? AND w2.video_id = li.video_id)
+       ORDER BY li.position`,
+    );
+    this.unwatchedNew = p(
+      `${VIDEO_SELECT} AND ? IS NOT NULL AND (? = 1 OR li.first_seen_at > ?)
+       AND NOT EXISTS (SELECT 1 FROM watched w2 WHERE w2.account_id = ? AND w2.video_id = li.video_id)
+       ORDER BY v.registered_at DESC, li.video_id`,
+    );
+    this.unwatchedOld = p(
+      `${VIDEO_SELECT} AND ? IS NOT NULL AND (? = 1 OR li.first_seen_at > ?)
+       AND NOT EXISTS (SELECT 1 FROM watched w2 WHERE w2.account_id = ? AND w2.video_id = li.video_id)
+       ORDER BY v.registered_at ASC, li.video_id`,
+    );
+  }
+
+  private tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  ensureDefaultAccount(): void {
+    this.accountsIns.run("default", Date.now());
+    this.settingsIns.run("default", DEFAULT_SETTINGS.defaultIntervalSec, DEFAULT_SETTINGS.staleDays);
+  }
+
+  ping(): void {
+    this.pingSelect.get();
+  }
+
+  getSettings(account: string): Settings {
+    const row = this.settingsGet.get(account) as Row;
+    return { defaultIntervalSec: Number(row.default_interval_sec), staleDays: Number(row.stale_days) };
+  }
+
+  setSettings(account: string, settings: Settings): void {
+    this.settingsSet.run(account, settings.defaultIntervalSec, settings.staleDays);
+  }
+
+  private subFrom(row: Row): SubInternal {
+    const enabled = Number(row.enabled) !== 0;
+    const errorStatus = intOrNull(row.error_status);
+    return {
+      subscription: {
+        type: text(row.type) as ListType,
+        id: text(row.list_id),
+        name: row.name === null || row.name === undefined ? "" : text(row.name),
+        includeExisting: Number(row.include_existing) !== 0,
+        enabled,
+        intervalSec: intOrNull(row.interval_sec),
+        createdAt: Number(row.created_at),
+        fetchedAt: intOrNull(row.fetched_at),
+        nextFetchAt: enabled ? intOrNull(row.next_fetch_at) : null,
+        latestItemAt: intOrNull(row.latest_item_at),
+        error:
+          errorStatus === null
+            ? null
+            : { status: errorStatus, code: text(row.error_code), at: Number(row.error_at) },
+        unwatchedCount: Number(row.unwatched_count),
+        videoCount: Number(row.video_count),
+      },
+      baselineAt: intOrNull(row.baseline_at),
+    };
+  }
+
+  subscription(account: string, type: ListType, id: string): Subscription | null {
+    const row = this.subGet.get(account, type, id);
+    return row === undefined ? null : this.subFrom(row as Row).subscription;
+  }
+
+  subscriptions(account: string): Subscription[] {
+    return (this.subAll.all(account) as Row[]).map((row) => this.subFrom(row).subscription);
+  }
+
+  hasSubscription(account: string, type: ListType, id: string): boolean {
+    return this.subExists.get(account, type, id) !== undefined;
+  }
+
+  createSubscription(account: string, sub: NewSubscription): boolean {
+    const result = this.subIns.run(
+      account,
+      sub.type,
+      sub.id,
+      sub.includeExisting ? 1 : 0,
+      sub.enabled ? 1 : 0,
+      sub.intervalSec,
+      sub.createdAt,
+    );
+    return Number(result.changes) > 0;
+  }
+
+  updateSubscription(account: string, type: ListType, id: string, patch: SubscriptionPatch): void {
+    if (patch.includeExisting !== undefined) this.subSetInclude.run(patch.includeExisting ? 1 : 0, account, type, id);
+    if (patch.enabled !== undefined) this.subSetEnabled.run(patch.enabled ? 1 : 0, account, type, id);
+    if (patch.intervalSec !== undefined) this.subSetInterval.run(patch.intervalSec, account, type, id);
+  }
+
+  deleteSubscription(account: string, type: ListType, id: string): void {
+    this.tx(() => {
+      this.subDel.run(account, type, id);
+      this.listDelOrphan.run(type, id);
+    });
+    // 一覧が残っていれば次の取得の時機を組み直す（消した一覧には何も起きない）。
+    this.recomputeNextFetch(type, id);
+  }
+
+  batchSubscriptions(account: string, action: "delete" | "enable" | "disable", targets: { type: ListType; id: string }[]): void {
+    this.tx(() => {
+      for (const t of targets) {
+        if (action === "delete") {
+          this.subDel.run(account, t.type, t.id);
+          this.listDelOrphan.run(t.type, t.id);
+        } else {
+          this.subSetEnabled.run(action === "enable" ? 1 : 0, account, t.type, t.id);
+        }
+      }
+    });
+    for (const t of targets) this.recomputeNextFetch(t.type, t.id);
+  }
+
+  enabledLists(): { type: ListType; id: string }[] {
+    return (this.subEnabledLists.all() as Row[]).map((row) => ({ type: text(row.type) as ListType, id: text(row.list_id) }));
+  }
+
+  hasFetched(type: ListType, id: string): boolean {
+    const row = this.listRow.get(type, id) as Row | undefined;
+    return row !== undefined && row.fetched_at !== null;
+  }
+
+  videoIdsInList(type: ListType, id: string): Set<string> {
+    return new Set((this.itemIds.all(type, id) as Row[]).map((row) => text(row.video_id)));
+  }
+
+  listsDue(now: number): { type: ListType; id: string }[] {
+    return (this.listDue.all(now) as Row[]).map((row) => ({ type: text(row.type) as ListType, id: text(row.id) }));
+  }
+
+  recomputeNextFetch(type: ListType, id: string, now = Date.now()): void {
+    const min = this.nextMin.get(type, id) as Row | undefined;
+    const interval = min === undefined ? null : intOrNull(min.iv);
+    if (interval === null) {
+      this.nextSet.run(null, type, id);
+      return;
+    }
+    // 基準は最後に取得した日時と失敗の日時の遅いほう。どちらもなければ今。
+    const row = this.listRow.get(type, id) as Row | undefined;
+    const fetchedAt = row === undefined ? null : intOrNull(row.fetched_at);
+    const errorAt = row === undefined ? null : intOrNull(row.error_at);
+    const base = Math.max(fetchedAt ?? 0, errorAt ?? 0);
+    this.nextSet.run((base === 0 ? now : base) + interval * 1000, type, id);
+  }
+
+  recomputeAllNextFetch(): void {
+    for (const row of this.listAll.all() as Row[]) this.recomputeNextFetch(text(row.type) as ListType, text(row.id));
+  }
+
+  applyFullFetch(result: FullFetchResult): void {
+    const { type, id, name, now, latestItemAt, videos, items } = result;
+    this.tx(() => {
+      // どのアカウントの登録もない一覧には何も書かない。
+      if (this.subForList.get(type, id) === undefined) return;
+      this.listUpsertFetch.run(type, id, name, now, latestItemAt);
+      const firstSeen = new Map<string, number>();
+      for (const row of this.itemFirstSeen.all(type, id) as Row[]) firstSeen.set(text(row.video_id), Number(row.first_seen_at));
+      for (const v of videos) this.videoUpsert.run(v.id, v.title, v.duration, v.registeredAt, v.thumbnailUrl, now);
+      this.itemDelAll.run(type, id);
+      for (const item of items) this.itemIns.run(type, id, item.videoId, item.position, item.addedAt, firstSeen.get(item.videoId) ?? now);
+      this.baselineSet.run(now, type, id);
+      this.recomputeNextFetch(type, id, now);
+    });
+  }
+
+  applyUserFetch(result: UserFetchResult): void {
+    const { id, name, now, videos, newVideoIds } = result;
+    this.tx(() => {
+      // どのアカウントの登録もない一覧には何も書かない。
+      if (this.subForList.get("user", id) === undefined) return;
+      this.listUpsertFetch.run("user", id, name, now, null);
+      for (const v of videos) this.videoUpsert.run(v.id, v.title, v.duration, v.registeredAt, v.thumbnailUrl, now);
+      for (const videoId of newVideoIds) this.itemIns.run("user", id, videoId, 0, null, now);
+      const rows = (this.itemPositionSource.all("user", id) as Row[]).map((row) => ({
+        videoId: text(row.video_id),
+        registeredAt: Number(row.registered_at),
+      }));
+      rows.sort((a, b) => b.registeredAt - a.registeredAt || (a.videoId < b.videoId ? 1 : -1));
+      rows.forEach((row, i) => this.itemSetPos.run(i, "user", id, row.videoId));
+      const latest = this.itemLatest.get("user", id) as Row | undefined;
+      this.listUpsertFetch.run("user", id, name, now, latest === undefined ? null : intOrNull(latest.m));
+      this.baselineSet.run(now, "user", id);
+      this.recomputeNextFetch("user", id, now);
+    });
+  }
+
+  recordFetchError(type: ListType, id: string, status: number, code: string, at: number): void {
+    this.tx(() => {
+      // どのアカウントの登録もない一覧には何も書かない。
+      if (this.subForList.get(type, id) === undefined) return;
+      this.listErrorSet.run(type, id, status, code, at);
+      this.recomputeNextFetch(type, id, at);
+    });
+  }
+
+  private videoFrom(row: Row, baselineAt: number | null): Video {
+    return {
+      id: text(row.video_id),
+      title: text(row.title),
+      duration: Number(row.duration),
+      registeredAt: Number(row.registered_at),
+      addedAt: intOrNull(row.added_at),
+      thumbnailUrl: text(row.thumbnail_url),
+      watched: Number(row.watched_count) > 0,
+      existing: baselineAt !== null && Number(row.first_seen_at) <= baselineAt,
+    };
+  }
+
+  listVideosForSubscription(
+    account: string,
+    type: ListType,
+    id: string,
+    state: "all" | "unwatched" | "watched",
+  ): Video[] {
+    const row = this.subGet.get(account, type, id) as Row | undefined;
+    if (row === undefined) return [];
+    const baselineAt = intOrNull((row as Row).baseline_at);
+    const includeExisting = Number((row as Row).include_existing) !== 0;
+    let rows: Row[];
+    if (state === "watched") rows = this.videosWatched.all(account, type, id, account) as Row[];
+    else if (state === "unwatched")
+      rows = this.videosUnwatchedNew.all(
+        account,
+        type,
+        id,
+        baselineAt,
+        includeExisting ? 1 : 0,
+        baselineAt,
+        account,
+      ) as Row[];
+    else rows = this.videosAll.all(account, type, id) as Row[];
+    return rows.map((r) => this.videoFrom(r, baselineAt));
+  }
+
+  unwatchedGroups(account: string, order: "new" | "old"): UnwatchedGroup[] {
+    const groups: UnwatchedGroup[] = [];
+    for (const row of this.subAll.all(account) as Row[]) {
+      const internal = this.subFrom(row);
+      const { subscription, baselineAt } = internal;
+      if (baselineAt === null) continue;
+      const statement = order === "new" ? this.unwatchedNew : this.unwatchedOld;
+      const videos = (statement.all(
+        account,
+        subscription.type,
+        subscription.id,
+        baselineAt,
+        subscription.includeExisting ? 1 : 0,
+        baselineAt,
+        account,
+      ) as Row[]).map((r) => this.videoFrom(r, baselineAt));
+      if (videos.length === 0) continue;
+      groups.push({ subscription, videos });
+    }
+    groups.sort((a, b) => (b.subscription.latestItemAt ?? 0) - (a.subscription.latestItemAt ?? 0));
+    return groups;
+  }
+
+  setWatched(account: string, videoId: string, at: number): void {
+    this.watchedIns.run(account, videoId, at);
+  }
+
+  removeWatched(account: string, videoId: string): void {
+    this.watchedDel.run(account, videoId);
+  }
+
+  addView(account: string, view: View): void {
+    this.viewIns.run(account, view.videoId, view.at, view.title, view.source);
+  }
+
+  listViews(account: string, before: number | null, limit: number): View[] {
+    const rows = (before === null ? this.viewsList.all(account, limit) : this.viewsListBefore.all(account, before, limit)) as Row[];
+    return rows.map((row) => ({
+      videoId: text(row.video_id),
+      title: text(row.title),
+      at: Number(row.at),
+      source: text(row.source) as View["source"],
+    }));
+  }
+
+  exportData(account: string): ExportData {
+    return {
+      format: "nico-list",
+      version: 1,
+      exportedAt: Date.now(),
+      settings: this.getSettings(account),
+      subscriptions: (this.subExport.all(account) as Row[]).map((row) => ({
+        type: text(row.type) as ListType,
+        id: text(row.list_id),
+        includeExisting: Number(row.include_existing) !== 0,
+        enabled: Number(row.enabled) !== 0,
+        intervalSec: intOrNull(row.interval_sec),
+        createdAt: Number(row.created_at),
+      })),
+      watched: (this.watchedExport.all(account) as Row[]).map((row) => ({
+        videoId: text(row.video_id),
+        at: Number(row.at),
+      })),
+      views: (this.viewsExport.all(account) as Row[]).map((row) => ({
+        videoId: text(row.video_id),
+        title: text(row.title),
+        at: Number(row.at),
+        source: text(row.source) as View["source"],
+      })),
+    };
+  }
+
+  applyImport(account: string, data: ExportData): ImportResult {
+    const result: ImportResult = { subscriptions: 0, watched: 0, views: 0, added: [] };
+    this.tx(() => {
+      this.settingsSet.run(account, data.settings.defaultIntervalSec, data.settings.staleDays);
+      for (const sub of data.subscriptions) {
+        if (this.subExists.get(account, sub.type, sub.id) === undefined) {
+          this.subIns.run(account, sub.type, sub.id, sub.includeExisting ? 1 : 0, sub.enabled ? 1 : 0, sub.intervalSec, sub.createdAt);
+          result.subscriptions += 1;
+          result.added.push({ type: sub.type, id: sub.id });
+        } else {
+          this.subSetInclude.run(sub.includeExisting ? 1 : 0, account, sub.type, sub.id);
+          this.subSetEnabled.run(sub.enabled ? 1 : 0, account, sub.type, sub.id);
+          this.subSetInterval.run(sub.intervalSec, account, sub.type, sub.id);
+        }
+      }
+      for (const w of data.watched) {
+        if (this.watchedExists.get(account, w.videoId) === undefined) result.watched += 1;
+        this.watchedIns.run(account, w.videoId, w.at);
+      }
+      for (const v of data.views) {
+        const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.source);
+        if (Number(run.changes) > 0) result.views += 1;
+      }
+      this.recomputeAllNextFetch();
+    });
+    return result;
+  }
+
+  wipe(account: string): void {
+    this.tx(() => {
+      this.subDelAccount.run(account);
+      this.watchedDelAccount.run(account);
+      this.viewsDelAccount.run(account);
+      this.settingsSet.run(account, DEFAULT_SETTINGS.defaultIntervalSec, DEFAULT_SETTINGS.staleDays);
+      this.listsDelOrphans.run();
+    });
+  }
+}
+
+// DB を開き、pragma を適用し、`PRAGMA user_version` のスキーマの版を起動時に順に当て、`default` の行を作る。
+export function openDb(path: string): Db {
+  const db = new DatabaseSync(path);
+  db.exec(
+    "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;",
+  );
+  const version = Number((db.prepare("PRAGMA user_version").get() as Row).user_version);
+  if (version < 1) {
+    db.exec("BEGIN");
+    try {
+      db.exec(DDL);
+      db.exec("PRAGMA user_version = 1");
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  const store = new Db(db);
+  store.ensureDefaultAccount();
+  return store;
+}

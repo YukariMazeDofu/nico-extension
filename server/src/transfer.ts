@@ -1,0 +1,88 @@
+// 書き出し・取り込み・すべて消す。API と共有する形・値の定義もここにある。
+import type { Db } from "./db.ts";
+import type { ExportData } from "./types.ts";
+
+export const LIST_TYPES: readonly string[] = ["mylist", "series", "user"];
+export const INTERVALS: readonly number[] = [3600, 10800, 21600, 43200, 86400, 604800];
+export const STALE_DAYS: readonly number[] = [30, 90, 180, 365];
+export const LIST_ID = /^\d{1,32}$/;
+export const VIDEO_ID = /^[A-Za-z0-9_]+$/;
+
+export type ParseResult = { ok: true; data: ExportData } | { ok: false; error: string };
+
+// ファイル名は nico-list-{YYYYMMDD-HHmmss}.json（サーバーの時刻）。
+export function exportFilename(at: number): string {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `nico-list-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.json`;
+}
+
+// `intervalSec` は null か既定の 6 つの値。`MIN_INTERVAL_SEC` が既定より小さいときは、その値以上の整数も受け付ける。
+export function intervalOk(value: unknown, minIntervalSec: number): boolean {
+  if (value === null) return true;
+  if (typeof value !== "number" || !Number.isInteger(value)) return false;
+  return INTERVALS.includes(value) || (minIntervalSec < 3600 && value >= minIntervalSec);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value);
+}
+
+// `format`・`version`・項目の形を確かめる。取り込みの間隔の受け付けは API と同じ規則。
+export function parseExportData(raw: unknown, minIntervalSec: number): ParseResult {
+  const fail = (error: string): ParseResult => ({ ok: false, error });
+  if (!isRecord(raw)) return fail("ファイルが object でない");
+  if (raw.format !== "nico-list") return fail("format が違う");
+  if (raw.version !== 1) return fail("version が違う");
+  if (!isInteger(raw.exportedAt)) return fail("exportedAt の形が違う");
+
+  const settings = raw.settings;
+  if (
+    !isRecord(settings) ||
+    typeof settings.defaultIntervalSec !== "number" ||
+    !INTERVALS.includes(settings.defaultIntervalSec) ||
+    typeof settings.staleDays !== "number" ||
+    !STALE_DAYS.includes(settings.staleDays)
+  ) {
+    return fail("settings の形が違う");
+  }
+
+  if (!Array.isArray(raw.subscriptions)) return fail("subscriptions が配列でない");
+  for (const item of raw.subscriptions) {
+    if (!isRecord(item)) return fail("subscriptions の項目の形が違う");
+    if (typeof item.type !== "string" || !LIST_TYPES.includes(item.type)) return fail("subscriptions の type が違う");
+    if (typeof item.id !== "string" || !LIST_ID.test(item.id)) return fail("subscriptions の id が違う");
+    if (typeof item.includeExisting !== "boolean" || typeof item.enabled !== "boolean") {
+      return fail("subscriptions の includeExisting・enabled の形が違う");
+    }
+    if (!intervalOk(item.intervalSec, minIntervalSec)) return fail("subscriptions の intervalSec の形が違う");
+    if (!isInteger(item.createdAt)) return fail("subscriptions の createdAt の形が違う");
+  }
+
+  if (!Array.isArray(raw.watched)) return fail("watched が配列でない");
+  for (const item of raw.watched) {
+    if (!isRecord(item) || typeof item.videoId !== "string" || !VIDEO_ID.test(item.videoId) || !isInteger(item.at)) {
+      return fail("watched の項目の形が違う");
+    }
+  }
+
+  if (!Array.isArray(raw.views)) return fail("views が配列でない");
+  for (const item of raw.views) {
+    if (
+      !isRecord(item) ||
+      typeof item.videoId !== "string" ||
+      !VIDEO_ID.test(item.videoId) ||
+      typeof item.title !== "string" ||
+      !isInteger(item.at) ||
+      (item.source !== "extension" && item.source !== "webui")
+    ) {
+      return fail("views の項目の形が違う");
+    }
+  }
+
+  return { ok: true, data: raw as unknown as ExportData };
+}
