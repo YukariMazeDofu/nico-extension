@@ -17,6 +17,9 @@ const PATHS = {
   light: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   dark: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
   auto: '<circle cx="12" cy="12" r="8"/><path class="solid" d="M12 4a8 8 0 0 1 0 16z"/>',
+  add: '<path d="M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6"/>',
+  check: '<path d="M4 6h11M4 12h11M4 18h6M14 17.5l2.5 2.5L21 15"/>',
+  warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.01"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;

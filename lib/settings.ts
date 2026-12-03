@@ -57,6 +57,9 @@ export type ResumeStart = 'head' | 'resume';
 
 export const resumeStartSetting = storage.defineItem<ResumeStart>('local:resumeStart', { fallback: 'head' });
 
+/** 同期サーバーの URL（末尾の `/` なし）。未設定は `''` */
+export const syncServerSetting = storage.defineItem<string>('local:syncServer', { fallback: '' });
+
 export interface Setting<T> {
   getValue(): Promise<T>;
   setValue(value: T): Promise<void>;

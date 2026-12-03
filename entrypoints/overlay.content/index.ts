@@ -4,6 +4,7 @@ import { officialWatchUrl, watchPath, watchUrl } from '@/lib/nico/urls';
 import { mountPlayerUi, type PlayerUi } from './controls';
 import { el, iconButton } from './dom';
 import { icon } from './icons';
+import { mountSubscribeButton } from './subscribe';
 import { mountThemeSwitch } from './theme';
 
 const LEAVE_FALLBACK_MS = 300;
@@ -30,6 +31,7 @@ export default defineContentScript({
   cssInjectionMode: 'ui',
 
   main(ctx) {
+    const subscribeButton = mountSubscribeButton(ctx);
     let close: (() => void) | undefined;
     let playerUi: PlayerUi | undefined;
     // `/watch/{id}` を直接開いたときは、リダイレクト先のページで開いて閉じたらページを離れる
@@ -37,6 +39,7 @@ export default defineContentScript({
 
     const open = async (videoId: string, href?: string) => {
       close?.();
+      subscribeButton.setOverlayOpen(true);
       markVisited([watchUrl(videoId), ...(href ? [href] : [])]);
       const from = fromSecOf(href ?? location.href);
       const ui = await createShadowRootUi<AbortController>(ctx, {
@@ -89,6 +92,7 @@ export default defineContentScript({
         ui.remove();
         close = undefined;
         playerUi = undefined;
+        subscribeButton.setOverlayOpen(false);
       };
     };
 
@@ -120,7 +124,10 @@ export default defineContentScript({
         e.stopPropagation();
         // 入力欄と設定のスライダーではキーをそのまま使い、Esc で抜ける
         const target = e.composedPath()[0];
-        if (target instanceof HTMLInputElement && (target.type === 'text' || target.classList.contains('setting-range'))) {
+        if (
+          target instanceof HTMLInputElement &&
+          (target.type === 'text' || target.type === 'url' || target.classList.contains('setting-range'))
+        ) {
           if (e.key === 'Escape') target.blur();
           return;
         }

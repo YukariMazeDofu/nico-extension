@@ -27,6 +27,7 @@ mise exec -- pnpm build     # 出力は .output/chrome-mv3
 | `resume_probe.py` | `<動画 ID>`（`sm9`） | 前回の再生位置の印・先頭からの再生・印のクリック・3 秒未満で書かない・`ended` で消す・1,000 件の上限・すべて消す・前回の位置から再生する設定・URL の `from` からの再生 |
 | `description_probe.py` | `<動画 ID>`（`sm46878133`） | 説明文の再生位置のボタンの数と秒数、押したときの移動と再生・一時停止の状態 |
 | `title_probe.py` | `<動画 ID>`（`sm46878133`） | タイトルのカーソルと `title`、押したときのクリップボードの文字と OSD、書き込みを拒んだときの OSD |
+| `subscribe_probe.py` | `<動画 ID>`（`sm9`） | 登録ボタンの表示・追従・登録と登録解除・オーバーレイ中に隠す、視聴の記録と送り直し、同期サーバーの設定。`server/` の同期サーバーを一時ディレクトリの DB で起動して使う。`run_probes.sh` に入れず、単独で流す |
 
 1 本だけ流すとき:
 
@@ -36,7 +37,8 @@ PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.t
 ```
 
 - `PLAYWRIGHT_BROWSERS_PATH` は Playwright の Chromium を置くディレクトリ。`playwright install chromium` は固定した版の Chromium がなければ取得し、あれば何もしない。
-- 共通部分は `scripts/probe_common.py`。`launch(ext, **options)` は拡張をプローブごとに一時ディレクトリへ複製して読み込み、静的な規則（`/watch/` のリダイレクト）が有効になるまで最大 30 秒待つ。ロケールは `ja-JP`、プロキシは環境変数 `HTTPS_PROXY` を渡す。
+- 共通部分は `scripts/probe_common.py`。`launch(ext, **options)` は拡張をプローブごとに一時ディレクトリへ複製して読み込み、静的な規則（`/watch/` のリダイレクト）が有効になるまで最大 30 秒待つ。ロケールは `ja-JP`、プロキシは環境変数 `HTTPS_PROXY` を渡し、`127.0.0.1` と `localhost` はプロキシを通さない。
+- 同期サーバーを使う `server_probe.py`・`webui_probe.py`・`subscribe_probe.py` の共通部分は `scripts/server_common.py`（一時ディレクトリの DB での起動・止める・起動し直す、プロキシを通さない API の呼び出し、確かめの結果の数え方）。
 - ネットワークの許可が要る環境では `*.nicovideo.jp`・`*.nimg.jp` を許可する。
 
 ## 変更の前後で比べる

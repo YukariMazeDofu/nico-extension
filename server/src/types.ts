@@ -1,0 +1,84 @@
+// API とファイルの型。import は持たない。
+
+export type ListType = "mylist" | "series" | "user";
+export type ViewSource = "extension" | "webui";
+
+// 一覧の種類と ID。
+export interface ListKey {
+  type: ListType;
+  id: string;
+}
+
+export interface SubscriptionError {
+  status: number;
+  code: string;
+  at: number;
+}
+
+export interface Subscription {
+  type: ListType;
+  id: string;
+  name: string;
+  includeExisting: boolean;
+  enabled: boolean;
+  intervalSec: number | null;
+  createdAt: number;
+  fetchedAt: number | null;
+  nextFetchAt: number | null;
+  latestItemAt: number | null;
+  error: SubscriptionError | null;
+  unwatchedCount: number;
+  videoCount: number;
+}
+
+export interface Video {
+  id: string;
+  title: string;
+  duration: number;
+  registeredAt: number;
+  addedAt: number | null;
+  thumbnailUrl: string;
+  watched: boolean;
+  existing: boolean;
+}
+
+export interface UnwatchedGroup {
+  subscription: Subscription;
+  videos: Video[];
+}
+
+export interface View {
+  videoId: string;
+  title: string;
+  at: number;
+  source: ViewSource;
+}
+
+export interface Settings {
+  defaultIntervalSec: number;
+  staleDays: number;
+}
+
+export interface ExportSubscription {
+  type: ListType;
+  id: string;
+  includeExisting: boolean;
+  enabled: boolean;
+  intervalSec: number | null;
+  createdAt: number;
+}
+
+export interface ExportWatched {
+  videoId: string;
+  at: number;
+}
+
+export interface ExportData {
+  format: "nico-list";
+  version: 1;
+  exportedAt: number;
+  settings: Settings;
+  subscriptions: ExportSubscription[];
+  watched: ExportWatched[];
+  views: View[];
+}

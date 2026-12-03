@@ -1,6 +1,8 @@
 /* 色は公式（nvpc_next の --colors-*）の値に合わせる。動画とコントロールはテーマによらず黒。
    light-dark() の色は使う要素の color-scheme で決まる。`.player` の中は dark */
-.backdrop {
+/* オーバーレイと登録ボタンで同じ配色を使う */
+.backdrop,
+.subscribe {
   --bg: light-dark(#f2f2f2, #0d0d0d);
   --surface: light-dark(#fff, #252525);
   --fill: light-dark(#1a1a1a0d, #f2f2f21a);
@@ -10,7 +12,10 @@
   --fg-3: light-dark(#1a1a1a99, #f2f2f299);
   --border: light-dark(#1a1a1a1a, #f2f2f21a);
   --accent: #1a80e6;
+  --accent-strong: light-dark(#1565c0, #5aa7f2);
   --link: light-dark(#1a80e6, #5aa7f2);
+  --ok: light-dark(#1f7a3d, #6fcf8f);
+  --danger: light-dark(#c62828, #ff8a80);
   --lock: #b88f14;
   --nicoru: #d98c00;
   --mine: #e6c200;
@@ -20,12 +25,15 @@
   --ctrl-dim: #888;
   --font-ui: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic ProN', Meiryo, sans-serif;
   --font-num: 'Avenir Next', Arial, sans-serif;
+  color-scheme: light dark;
+}
+
+.backdrop {
   position: fixed;
   inset: 0;
   background: var(--bg);
   color: var(--fg);
   font: 14px/1.5 var(--font-ui);
-  color-scheme: light dark;
 
   &[data-theme='light'] {
     color-scheme: light;
@@ -996,6 +1004,109 @@ option {
   color: var(--fg-3);
   font-size: 12px;
   line-height: 1.6;
+}
+
+/* 同期サーバー */
+.sync-server {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.setting-field {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  width: 100%;
+  color: var(--fg-2);
+  font-size: 13px;
+}
+
+.setting-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--fg);
+  font: inherit;
+
+  &::placeholder {
+    color: var(--fg-3);
+  }
+}
+
+.sync-status {
+  font-size: 13px;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+
+  &.ok {
+    color: var(--ok);
+  }
+
+  &.error {
+    color: var(--danger);
+  }
+}
+
+.sync-pending {
+  color: var(--fg);
+  font: 600 13px var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 登録ボタン（一覧のページの右下、オーバーレイとは別個の Shadow DOM） */
+.subscribe {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483646;
+  color: var(--fg);
+  font: 14px/1.5 var(--font-ui);
+
+  & button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 18px;
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    background: var(--surface);
+    color: var(--fg);
+    font-weight: 700;
+    box-shadow: 0 2px 10px #00000026;
+
+    & svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    &:not(:disabled):hover {
+      background: var(--fill-hover);
+    }
+
+    &:disabled {
+      color: var(--fg-2);
+      cursor: default;
+    }
+
+    &.accent {
+      border-color: transparent;
+      background: var(--accent-strong);
+      color: var(--surface);
+
+      &:not(:disabled):hover {
+        filter: brightness(1.1);
+      }
+    }
+
+    &.error {
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

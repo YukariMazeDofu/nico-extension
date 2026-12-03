@@ -9,10 +9,13 @@ import {
   type Setting,
   seekHeatmapGammaSetting,
   seekHeatmapSetting,
+  syncServerSetting,
 } from '@/lib/settings';
+import { checkConnection, normalizeSyncUrl } from '@/lib/sync/client';
+import { pendingViews } from '@/lib/sync/views';
 import { el } from './dom';
 import { formatCount } from './format';
-import { type Choice, rangeSetting, segmented } from './setting-controls';
+import { type Choice, rangeSetting, segmented, urlSetting } from './setting-controls';
 
 const NG_LEVELS: Choice<NgScoreLevel>[] = [
   { value: 'none', label: '無' },
@@ -67,7 +70,43 @@ function resumeSetting(onCleared: () => void, signal: AbortSignal): HTMLElement 
   return section;
 }
 
-/** 右パネルの「設定」タブ。共有 NG レベル、シークバーの盛り上がりの表示・強調、前回の再生位置の消去。 */
+/** 同期サーバーの URL・「接続を確かめる」・溜めている履歴の件数 */
+function syncServerSection(signal: AbortSignal): HTMLElement {
+  const section = el('section', 'setting sync-server');
+  const check = el('button', 'setting-button', '接続を確かめる');
+  check.type = 'button';
+  const status = el('span', 'sync-status');
+  status.setAttribute('role', 'status');
+  const checkRow = el('div', 'setting-row');
+  checkRow.append(check, status);
+  const pending = el('span', 'sync-pending', '0');
+  const pendingRow = el('div', 'setting-row');
+  pendingRow.append('溜めている履歴 ', pending, ' 件');
+  section.append(
+    el('h3', 'setting-title', '同期サーバー'),
+    urlSetting('URL', syncServerSetting, signal, normalizeSyncUrl, 'https://….ts.net の URL を入れてください'),
+    checkRow,
+    pendingRow,
+  );
+  check.addEventListener('click', () => {
+    checkConnection().then(
+      (count) => {
+        status.classList.remove('error');
+        status.classList.add('ok');
+        status.textContent = `接続できました（登録 ${formatCount(count)}）`;
+      },
+      (e: unknown) => {
+        status.classList.remove('ok');
+        status.classList.add('error');
+        status.textContent = `接続できません (${e instanceof Error ? e.message : String(e)})`;
+      },
+    );
+  });
+  bindSetting(pendingViews, (views) => (pending.textContent = formatCount(views.length)), signal);
+  return section;
+}
+
+/** 右パネルの「設定」タブ。共有 NG レベル、シークバーの盛り上がりの表示・強調、前回の再生位置の消去、同期サーバー。 */
 export function mountSettingsPanel(context: Promise<WatchContext>, onResumeCleared: () => void, signal: AbortSignal): HTMLElement {
   const root = el('div', 'settings');
   const ng = segmentedSetting(
@@ -91,7 +130,7 @@ export function mountSettingsPanel(context: Promise<WatchContext>, onResumeClear
     rangeSetting('強調', { min: GAMMA_MIN, max: GAMMA_MAX, step: GAMMA_STEP }, seekHeatmapGammaSetting, signal),
     el('p', 'setting-hint', '強調を上げるほど、コメントが特に多い区間だけが赤くなります。1 では値に比例します。'),
   );
-  root.append(ng, heatmap, resumeSetting(onResumeCleared, signal));
+  root.append(ng, heatmap, resumeSetting(onResumeCleared, signal), syncServerSection(signal));
   context.then(
     (ctx) => (disabled.hidden = !ctx.data.ngScoreDisabled),
     () => {},
