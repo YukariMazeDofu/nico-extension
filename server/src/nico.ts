@@ -2,7 +2,7 @@
 // ニコニコへのリクエストどうしは `setRequestGapMs` の間隔以上空ける。
 
 const BASE = "https://nvapi.nicovideo.jp";
-const MAX_PAGES = 200;
+export const MAX_PAGES = 200;
 
 let requestGapMs = 1000;
 let lastRequestAt = 0;
@@ -80,19 +80,16 @@ export interface FetchedItem {
 
 export interface FetchedList {
   name: string;
-  total: number;
   items: FetchedItem[];
 }
 
 export async function fetchMylist(id: string): Promise<FetchedList> {
   const items: FetchedItem[] = [];
   let name = "";
-  let total = 0;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const data = await request(`/v2/mylists/${id}?page=${page}&pageSize=100`);
     const mylist = asRecord(data.mylist);
     if (typeof mylist.name === "string") name = mylist.name;
-    if (typeof mylist.totalItemCount === "number") total = mylist.totalItemCount;
     const rawItems = Array.isArray(mylist.items) ? mylist.items : [];
     for (const item of rawItems) {
       const entry = asRecord(item);
@@ -103,7 +100,7 @@ export async function fetchMylist(id: string): Promise<FetchedList> {
     }
     if (mylist.hasNext !== true || rawItems.length === 0) break;
   }
-  return { name, total, items };
+  return { name, items };
 }
 
 export async function fetchSeries(id: string): Promise<FetchedList> {
@@ -119,7 +116,7 @@ export async function fetchSeries(id: string): Promise<FetchedList> {
     for (const item of rawItems) items.push({ video: toVideo(asRecord(item).video), addedAt: null });
     if (rawItems.length === 0 || items.length >= total) break;
   }
-  return { name, total, items };
+  return { name, items };
 }
 
 export interface UserVideosPage {

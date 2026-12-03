@@ -5,21 +5,21 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { html } from "hono/html";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { INTERVALS, LIST_ID, LIST_TYPES, STALE_DAYS } from "./transfer.ts";
 
 declare const __WEBUI_ASSETS__: { js: string; css: string };
 
-const assets = typeof __WEBUI_ASSETS__ === "undefined" ? { js: "/app.js", css: "/app.css" } : __WEBUI_ASSETS__;
-
 const here = dirname(fileURLToPath(import.meta.url));
-const publicDir = existsSync(join(here, "public")) ? join(here, "public") : join(here, "..", "public");
 
-const LIST_TYPES = ["mylist", "series", "user"];
+// esbuild の `define` がハッシュ付きのファイル名を入れる `__WEBUI_ASSETS__` があるかどうかが本番かどうかを決める。
+// 本番の静的ファイルはスクリプトと同じ階下の `public/`、開発のものは `src/` の 1 つ上の `public/` にある。
+const production = typeof __WEBUI_ASSETS__ !== "undefined";
+const assets = production ? __WEBUI_ASSETS__ : { js: "/app.js", css: "/app.css" };
+const publicDir = join(here, production ? "public" : "../public");
 
 const logoIcon = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M10 9.5v5l4.5-2.5z"></path></svg>`;
-const iconUnwatched = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M10 9.5v5l4.5-2.5z"></path></svg>`;
 const iconSubscriptions = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6"></path></svg>`;
 const iconHistory = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg>`;
 const iconSettings = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>`;
@@ -27,32 +27,30 @@ const iconDownload = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="
 const iconUpload = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"></path></svg>`;
 
 const screens = [
-  { key: "unwatched", href: "/", label: "未視聴", icon: iconUnwatched },
+  { key: "unwatched", href: "/", label: "未視聴", icon: logoIcon },
   { key: "subscriptions", href: "/subscriptions", label: "登録", icon: iconSubscriptions },
   { key: "history", href: "/history", label: "履歴", icon: iconHistory },
   { key: "settings", href: "/settings", label: "設定", icon: iconSettings },
 ];
 
-function topNav(current: string) {
-  return html`<nav class="topnav" aria-label="画面">
+// 上端と下端のタブ。アイコンを出すのは下端だけで、未視聴の件数バッジを出すのは上端だけ。
+function nav(cls: "topnav" | "bottomnav", current: string) {
+  const top = cls === "topnav";
+  return html`<nav class="${cls}" aria-label="画面">
     ${screens.map(
-      (screen) => html`<a href="${screen.href}"${current === screen.key ? html` aria-current="page"` : ""}>${screen.label}${
-        screen.key === "unwatched" ? html`<span class="badge" id="nav-count" hidden></span>` : ""
+      (screen) => html`<a href="${screen.href}"${current === screen.key ? html` aria-current="page"` : ""}>${top ? "" : screen.icon}${screen.label}${
+        top && screen.key === "unwatched" ? html`<span class="badge" id="nav-count" hidden></span>` : ""
       }</a>`,
     )}
   </nav>`;
 }
 
-function bottomNav(current: string) {
-  return html`<nav class="bottomnav" aria-label="画面">
-    ${screens.map(
-      (screen) => html`<a href="${screen.href}"${current === screen.key ? html` aria-current="page"` : ""}>${screen.icon}${screen.label}</a>`,
-    )}
-  </nav>`;
-}
+// 取得の間隔と新着のない期間の `<option>` のラベル。
+const intervalLabel = (sec: number): string => (sec === 604800 ? "1 週間" : sec === 86400 ? "1 日" : `${sec / 3600} 時間`);
+const staleLabel = (days: number): string => (days === 365 ? "1 年" : `${days} 日`);
 
 function layout(options: { title: string; current: string; nav?: string; mobileTitle: ReturnType<typeof html>; body: ReturnType<typeof html>; dialogs?: ReturnType<typeof html> }) {
-  const nav = options.nav ?? options.current;
+  const navKey = options.nav ?? options.current;
   return html`<!doctype html>
 <html lang="ja">
   <head>
@@ -70,12 +68,12 @@ function layout(options: { title: string; current: string; nav?: string; mobileT
     <header class="apphead">
       <div class="wrap head-pc">
         <a class="brand" href="/">${logoIcon}未視聴リスト</a>
-        ${topNav(nav)}
+        ${nav("topnav", navKey)}
       </div>
       <div class="wrap head-m">${options.mobileTitle}</div>
     </header>
     <main class="wrap">${options.body}</main>
-    ${bottomNav(nav)}
+    ${nav("bottomnav", navKey)}
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>
       <p id="confirm-msg"></p>
@@ -220,23 +218,11 @@ function settingsPage(c: Context) {
       <h2>取得</h2>
       <label class="setrow">
         取得の間隔の既定
-        <select id="set-interval">
-          <option value="3600">1 時間</option>
-          <option value="10800">3 時間</option>
-          <option value="21600">6 時間</option>
-          <option value="43200">12 時間</option>
-          <option value="86400">1 日</option>
-          <option value="604800">1 週間</option>
-        </select>
+        <select id="set-interval">${INTERVALS.map((sec) => html`<option value="${sec}">${intervalLabel(sec)}</option>`)}</select>
       </label>
       <label class="setrow">
         新着のない登録の期間
-        <select id="set-stale">
-          <option value="30">30 日</option>
-          <option value="90">90 日</option>
-          <option value="180">180 日</option>
-          <option value="365">1 年</option>
-        </select>
+        <select id="set-stale">${STALE_DAYS.map((days) => html`<option value="${days}">${staleLabel(days)}</option>`)}</select>
       </label>
       <p class="small">取得の間隔は登録ごとにも決められます。「既定」の登録はここに従います。</p>
     </section>
@@ -275,33 +261,32 @@ function settingsPage(c: Context) {
 }
 
 const HASHED_ASSET = /^\/app\.[0-9a-f]{8,}\.(?:js|css)$/;
-const STATIC_ASSET = /^\/(?:app(?:\.[0-9a-f]{8,})?\.(?:js|css)|manifest\.webmanifest|icon-\d+\.png)$/;
 
 export function createWebui(): Hono {
   const webui = new Hono();
 
-  // 静的なファイル: ハッシュ付きは永遠に、開発の `app.js` と `app.css` と `manifest.webmanifest` とアイコンはそのつど確認する。
-  webui.use("*", async (c, next) => {
-    await next();
-    if (!STATIC_ASSET.test(c.req.path)) return;
-    if (c.res.status !== 200 && c.res.status !== 206) return;
-    c.res.headers.set(
-      "Cache-Control",
-      HASHED_ASSET.test(c.req.path) ? "public, max-age=31536000, immutable" : "no-cache",
-    );
-  });
-
   webui.get("/", unwatchedPage);
   webui.get("/subscriptions", subscriptionsPage);
   webui.get("/subscriptions/:type/:id", (c) => {
-    const type = c.req.param("type");
-    if (!LIST_TYPES.includes(type) || !/^\d+$/.test(c.req.param("id") ?? "")) return c.notFound();
+    const type = c.req.param("type") ?? "";
+    const id = c.req.param("id") ?? "";
+    if (!LIST_TYPES.includes(type) || !LIST_ID.test(id)) return c.notFound();
     return subscriptionVideosPage(c);
   });
   webui.get("/history", historyPage);
   webui.get("/settings", settingsPage);
 
-  webui.get("*", serveStatic({ root: publicDir, precompressed: true }));
+  // 静的なファイル: ハッシュ付きは永遠に、ほかはそのつど確認する。
+  webui.get(
+    "*",
+    serveStatic({
+      root: publicDir,
+      precompressed: true,
+      onFound: (_path, c) => {
+        c.header("Cache-Control", HASHED_ASSET.test(c.req.path) ? "public, max-age=31536000, immutable" : "no-cache");
+      },
+    }),
+  );
 
   return webui;
 }

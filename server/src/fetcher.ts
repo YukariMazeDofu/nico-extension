@@ -1,14 +1,12 @@
-// 一覧の取得。取得の待ち行列（今すぐ取得を先にする）と、リクエストの間隔。
-// 取得は 1 つずつ行う。ニコニコへのリクエストの間隔は nico.ts が守る。
+// 一覧の取得。取得は 1 つずつ行う。待ち行列は「今すぐ取得」を先にする。
 import type { Db } from "./db.ts";
-import { fetchMylist, fetchSeries, fetchUserName, fetchUserVideosPage, NicoError } from "./nico.ts";
-import type { ListType } from "./types.ts";
+import { fetchMylist, fetchSeries, fetchUserName, fetchUserVideosPage, MAX_PAGES, NicoError } from "./nico.ts";
+import type { NicoVideo } from "./nico.ts";
+import type { ListKey, ListType } from "./types.ts";
 
 export type FetchOutcome = { ok: true } | { ok: false; status: number; code: string };
 
-interface Job {
-  type: ListType;
-  id: string;
+interface Job extends ListKey {
   immediate: boolean;
   waiters: Array<(outcome: FetchOutcome) => void>;
 }
@@ -16,7 +14,6 @@ interface Job {
 export class Fetcher {
   private db: Db;
   private pending = new Map<string, Job>();
-  private order: string[] = [];
   private running = false;
   private generation = 0;
 
@@ -32,7 +29,6 @@ export class Fetcher {
     if (job === undefined) {
       job = { type, id, immediate, waiters: [] };
       this.pending.set(key, job);
-      this.order.push(key);
       void this.pump();
     } else if (immediate) {
       job.immediate = true;
@@ -55,12 +51,8 @@ export class Fetcher {
   // 待ち行列と取得の途中の結果を捨てる。
   reset(): void {
     this.generation += 1;
-    for (const key of this.order) {
-      const job = this.pending.get(key);
-      if (job !== undefined) this.settle(job, { ok: false, status: 502, code: "WIPED" });
-    }
+    for (const job of this.pending.values()) this.settle(job, { ok: false, status: 502, code: "WIPED" });
     this.pending.clear();
-    this.order = [];
   }
 
   private settle(job: Job, outcome: FetchOutcome): void {
@@ -68,16 +60,23 @@ export class Fetcher {
     job.waiters = [];
   }
 
+  // 待ち行列の次の 1 件。「今すぐ取得」を先に、そのほかは並んだ順。
+  private nextKey(): string | null {
+    let first: string | null = null;
+    for (const [key, job] of this.pending) {
+      if (job.immediate) return key;
+      if (first === null) first = key;
+    }
+    return first;
+  }
+
   private async pump(): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
       for (;;) {
-        let index = this.order.findIndex((key) => this.pending.get(key)?.immediate === true);
-        if (index < 0) index = this.order.length > 0 ? 0 : -1;
-        if (index < 0) break;
-        const key = this.order[index] as string;
-        this.order.splice(index, 1);
+        const key = this.nextKey();
+        if (key === null) break;
         const job = this.pending.get(key) as Job;
         this.pending.delete(key);
         this.settle(job, await this.process(job));
@@ -121,27 +120,26 @@ export class Fetcher {
         name = await fetchUserName(job.id);
       } catch {
         // 名前が取れないユーザーは ID を名前にする
-        name = job.id;
       }
       const known = first ? new Set<string>() : this.db.videoIdsInList("user", job.id);
-      const videosById = new Map<string, { id: string; title: string; duration: number; registeredAt: number; thumbnailUrl: string }>();
-      const newVideoIds: string[] = [];
+      const videosById = new Map<string, NicoVideo>();
+      const newVideoIds = new Set<string>();
       let collected = 0;
       let total = 0;
-      for (let page = 1; page <= 200; page++) {
+      for (let page = 1; page <= MAX_PAGES; page++) {
         const result = await fetchUserVideosPage(job.id, page);
         total = result.total;
         collected += result.videos.length;
         for (const video of result.videos) {
           videosById.set(video.id, video);
-          if (!known.has(video.id) && !newVideoIds.includes(video.id)) newVideoIds.push(video.id);
+          if (!known.has(video.id)) newVideoIds.add(video.id);
         }
         if (result.videos.length === 0) break;
         if (result.videos.some((video) => known.has(video.id))) break;
         if (collected >= total) break;
       }
       if (generation !== this.generation) return { ok: false, status: 502, code: "WIPED" };
-      this.db.applyUserFetch({ id: job.id, name, now: Date.now(), videos: [...videosById.values()], newVideoIds });
+      this.db.applyUserFetch({ id: job.id, name, now: Date.now(), videos: [...videosById.values()], newVideoIds: [...newVideoIds] });
       return { ok: true };
     } catch (e) {
       const outcome = failed(e);

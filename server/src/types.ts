@@ -3,6 +3,12 @@
 export type ListType = "mylist" | "series" | "user";
 export type ViewSource = "extension" | "webui";
 
+// 一覧の種類と ID。
+export interface ListKey {
+  type: ListType;
+  id: string;
+}
+
 export interface SubscriptionError {
   status: number;
   code: string;

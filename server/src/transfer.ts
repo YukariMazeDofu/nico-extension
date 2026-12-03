@@ -1,6 +1,5 @@
-// 書き出し・取り込み・すべて消す。API と共有する形・値の定義もここにある。
-import type { Db } from "./db.ts";
-import type { ExportData } from "./types.ts";
+// 通信で受け取る値の検査と、ファイルの形・共有する値の定義。
+import type { ExportData, ListKey, View } from "./types.ts";
 
 export const LIST_TYPES: readonly string[] = ["mylist", "series", "user"];
 export const INTERVALS: readonly number[] = [3600, 10800, 21600, 43200, 86400, 604800];
@@ -24,12 +23,45 @@ export function intervalOk(value: unknown, minIntervalSec: number): boolean {
   return INTERVALS.includes(value) || (minIntervalSec < 3600 && value >= minIntervalSec);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value);
+}
+
+// 一覧の種類と ID。
+export function isListKey(value: unknown): value is ListKey {
+  return (
+    isRecord(value) &&
+    typeof value.type === "string" &&
+    LIST_TYPES.includes(value.type) &&
+    typeof value.id === "string" &&
+    LIST_ID.test(value.id)
+  );
+}
+
+// 履歴 1 件。
+export function isView(value: unknown): value is View {
+  return (
+    isRecord(value) &&
+    typeof value.videoId === "string" &&
+    VIDEO_ID.test(value.videoId) &&
+    typeof value.title === "string" &&
+    isInteger(value.at) &&
+    (value.source === "extension" || value.source === "webui")
+  );
+}
+
+// 設定の取得の間隔の既定。
+export function isDefaultInterval(value: unknown): value is number {
+  return typeof value === "number" && INTERVALS.includes(value);
+}
+
+// 設定の新着のない登録の期間。
+export function isStaleDays(value: unknown): value is number {
+  return typeof value === "number" && STALE_DAYS.includes(value);
 }
 
 // `format`・`version`・項目の形を確かめる。取り込みの間隔の受け付けは API と同じ規則。
@@ -41,21 +73,14 @@ export function parseExportData(raw: unknown, minIntervalSec: number): ParseResu
   if (!isInteger(raw.exportedAt)) return fail("exportedAt の形が違う");
 
   const settings = raw.settings;
-  if (
-    !isRecord(settings) ||
-    typeof settings.defaultIntervalSec !== "number" ||
-    !INTERVALS.includes(settings.defaultIntervalSec) ||
-    typeof settings.staleDays !== "number" ||
-    !STALE_DAYS.includes(settings.staleDays)
-  ) {
+  if (!isRecord(settings) || !isDefaultInterval(settings.defaultIntervalSec) || !isStaleDays(settings.staleDays)) {
     return fail("settings の形が違う");
   }
 
   if (!Array.isArray(raw.subscriptions)) return fail("subscriptions が配列でない");
   for (const item of raw.subscriptions) {
     if (!isRecord(item)) return fail("subscriptions の項目の形が違う");
-    if (typeof item.type !== "string" || !LIST_TYPES.includes(item.type)) return fail("subscriptions の type が違う");
-    if (typeof item.id !== "string" || !LIST_ID.test(item.id)) return fail("subscriptions の id が違う");
+    if (!isListKey(item)) return fail("subscriptions の type・id が違う");
     if (typeof item.includeExisting !== "boolean" || typeof item.enabled !== "boolean") {
       return fail("subscriptions の includeExisting・enabled の形が違う");
     }
@@ -72,16 +97,7 @@ export function parseExportData(raw: unknown, minIntervalSec: number): ParseResu
 
   if (!Array.isArray(raw.views)) return fail("views が配列でない");
   for (const item of raw.views) {
-    if (
-      !isRecord(item) ||
-      typeof item.videoId !== "string" ||
-      !VIDEO_ID.test(item.videoId) ||
-      typeof item.title !== "string" ||
-      !isInteger(item.at) ||
-      (item.source !== "extension" && item.source !== "webui")
-    ) {
-      return fail("views の項目の形が違う");
-    }
+    if (!isView(item)) return fail("views の項目の形が違う");
   }
 
   return { ok: true, data: raw as unknown as ExportData };

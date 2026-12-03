@@ -37,73 +37,29 @@
   --done-d: #6fcf8f;
   --done-fill-d: #6fcf8f1f;
 
-  --bg: var(--bg-l);
-  --surface: var(--surface-l);
-  --fg: var(--fg-l);
-  --fg-2: var(--fg-2-l);
-  --fg-3: var(--fg-3-l);
-  --fill: var(--fill-l);
-  --fill-hover: var(--fill-hover-l);
-  --border: var(--border-l);
-  --accent: var(--accent-l);
-  --accent-strong: var(--accent-strong-l);
-  --accent-fill: var(--accent-fill-l);
-  --link: var(--link-l);
-  --thumb: var(--thumb-l);
-  --danger: var(--danger-l);
-  --danger-fill: var(--danger-fill-l);
-  --on-danger: var(--on-danger-l);
-  --done: var(--done-l);
-  --done-fill: var(--done-fill-l);
+  --bg: light-dark(var(--bg-l), var(--bg-d));
+  --surface: light-dark(var(--surface-l), var(--surface-d));
+  --fg: light-dark(var(--fg-l), var(--fg-d));
+  --fg-2: light-dark(var(--fg-2-l), var(--fg-2-d));
+  --fg-3: light-dark(var(--fg-3-l), var(--fg-3-d));
+  --fill: light-dark(var(--fill-l), var(--fill-d));
+  --fill-hover: light-dark(var(--fill-hover-l), var(--fill-hover-d));
+  --border: light-dark(var(--border-l), var(--border-d));
+  --accent: light-dark(var(--accent-l), var(--accent-d));
+  --accent-strong: light-dark(var(--accent-strong-l), var(--accent-strong-d));
+  --accent-fill: light-dark(var(--accent-fill-l), var(--accent-fill-d));
+  --link: light-dark(var(--link-l), var(--link-d));
+  --thumb: light-dark(var(--thumb-l), var(--thumb-d));
+  --danger: light-dark(var(--danger-l), var(--danger-d));
+  --danger-fill: light-dark(var(--danger-fill-l), var(--danger-fill-d));
+  --on-danger: light-dark(var(--on-danger-l), var(--on-danger-d));
+  --done: light-dark(var(--done-l), var(--done-d));
+  --done-fill: light-dark(var(--done-fill-l), var(--done-fill-d));
 
   --num: "Avenir Next", Arial, sans-serif;
 
   color-scheme: light dark;
   accent-color: var(--accent-strong);
-
-  @media (prefers-color-scheme: dark) {
-    --bg: var(--bg-d);
-    --surface: var(--surface-d);
-    --fg: var(--fg-d);
-    --fg-2: var(--fg-2-d);
-    --fg-3: var(--fg-3-d);
-    --fill: var(--fill-d);
-    --fill-hover: var(--fill-hover-d);
-    --border: var(--border-d);
-    --accent: var(--accent-d);
-    --accent-strong: var(--accent-strong-d);
-    --accent-fill: var(--accent-fill-d);
-    --link: var(--link-d);
-    --thumb: var(--thumb-d);
-    --danger: var(--danger-d);
-    --danger-fill: var(--danger-fill-d);
-    --on-danger: var(--on-danger-d);
-    --done: var(--done-d);
-    --done-fill: var(--done-fill-d);
-  }
-}
-
-@supports (color: light-dark(white, black)) {
-  :root {
-    --bg: light-dark(var(--bg-l), var(--bg-d));
-    --surface: light-dark(var(--surface-l), var(--surface-d));
-    --fg: light-dark(var(--fg-l), var(--fg-d));
-    --fg-2: light-dark(var(--fg-2-l), var(--fg-2-d));
-    --fg-3: light-dark(var(--fg-3-l), var(--fg-3-d));
-    --fill: light-dark(var(--fill-l), var(--fill-d));
-    --fill-hover: light-dark(var(--fill-hover-l), var(--fill-hover-d));
-    --border: light-dark(var(--border-l), var(--border-d));
-    --accent: light-dark(var(--accent-l), var(--accent-d));
-    --accent-strong: light-dark(var(--accent-strong-l), var(--accent-strong-d));
-    --accent-fill: light-dark(var(--accent-fill-l), var(--accent-fill-d));
-    --link: light-dark(var(--link-l), var(--link-d));
-    --thumb: light-dark(var(--thumb-l), var(--thumb-d));
-    --danger: light-dark(var(--danger-l), var(--danger-d));
-    --danger-fill: light-dark(var(--danger-fill-l), var(--danger-fill-d));
-    --on-danger: light-dark(var(--on-danger-l), var(--on-danger-d));
-    --done: light-dark(var(--done-l), var(--done-d));
-    --done-fill: light-dark(var(--done-fill-l), var(--done-fill-d));
-  }
 }
 
 /* 基礎 */

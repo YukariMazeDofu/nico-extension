@@ -1,5 +1,5 @@
 // Web UI の画面のデータ。`/api` から読み、DOM に描画する。
-// 画面は body の data-screen で決まり、1 分ごととタブが前面に戻ったときに読み直す。
+// 画面は body の data-screen で決まり、1 分ごととタブが前面に戻ったときに読み直す。応答が前と同じなら描き直さない。
 
 "use strict";
 
@@ -90,6 +90,11 @@ function jsend(method, path, body) {
   return api(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
+// 登録の部分更新を送り、応答をその登録に反映する。
+async function patchSub(sub, body) {
+  Object.assign(sub, await jsend("PATCH", `/api/subscriptions/${sub.type}/${sub.id}`, body));
+}
+
 const pad = (n) => String(n).padStart(2, "0");
 
 function fmtDateTime(ms) {
@@ -117,6 +122,11 @@ function fmtDuration(sec) {
 function intervalLabel(sec) {
   const found = INTERVAL_OPTIONS.find(([value]) => value === sec);
   return found ? found[1] : `${sec} 秒`;
+}
+
+// 登録の名前。名前がなければ種類のラベルと ID。
+function displayName(sub) {
+  return sub.name || `${KIND_LABEL[sub.type]} ${sub.id}`;
 }
 
 function watchUrl(videoId) {
@@ -202,26 +212,24 @@ async function updateBadge() {
     const subs = await api("/api/subscriptions");
     setBadge(subs.reduce((sum, sub) => sum + sub.unwatchedCount, 0));
   } catch {
-    // 次回の変更で更新する
+    // 失敗したらバッジを変えない
   }
 }
 
-function videoThumb(video, cls) {
+// 視聴ページのリンク。押すと履歴を送るための data 属性を付ける。
+function videoLink(video, cls, props = {}, children = []) {
   return el(
     "a",
-    {
-      class: cls,
-      href: watchUrl(video.id),
-      target: "_blank",
-      rel: "noopener",
-      "aria-label": video.title,
-      dataset: { vid: video.id, title: video.title },
-    },
-    [
-      video.thumbnailUrl ? el("img", { src: video.thumbnailUrl, alt: "", loading: "lazy" }) : null,
-      cls === "thumb" ? el("span", { class: "dur", text: fmtDuration(video.duration) }) : null,
-    ],
+    { class: cls, href: watchUrl(video.id), target: "_blank", rel: "noopener", dataset: { vid: video.id, title: video.title }, ...props },
+    children,
   );
+}
+
+function videoThumb(video, cls) {
+  return videoLink(video, cls, { "aria-label": video.title }, [
+    video.thumbnailUrl ? el("img", { src: video.thumbnailUrl, alt: "", loading: "lazy" }) : null,
+    cls === "thumb" ? el("span", { class: "dur", text: fmtDuration(video.duration) }) : null,
+  ]);
 }
 
 /* 未視聴 */
@@ -235,6 +243,7 @@ function createUnwatched() {
   let order = store.get(ORDER_KEY, "new") === "old" ? "old" : "new";
   let collapsed = store.get(COLLAPSED_KEY, {});
   const expanded = new Set();
+  let last = "";
 
   function applyOrder() {
     for (const button of document.querySelectorAll("#order-seg button")) {
@@ -279,18 +288,11 @@ function createUnwatched() {
     render();
   }
 
-  function videoRow(group, video) {
+  function videoRow(video) {
     return el("li", { class: "vrow", dataset: { vid: video.id, reg: String(video.registeredAt) } }, [
       videoThumb(video, "thumb"),
       el("div", { class: "vmeta" }, [
-        el("a", {
-          class: "vtitle",
-          href: watchUrl(video.id),
-          target: "_blank",
-          rel: "noopener",
-          dataset: { vid: video.id, title: video.title },
-          text: video.title,
-        }),
+        videoLink(video, "vtitle", { text: video.title }),
         el("span", { class: "vdate", text: fmtDateTime(video.registeredAt) }),
       ]),
       el("button", { type: "button", class: "btn-mark only-pc", onclick: () => markWatched(video) }, [
@@ -316,7 +318,7 @@ function createUnwatched() {
     const isCollapsed = collapsed[key] === true;
     const shown = expanded.has(key) ? group.videos : group.videos.slice(0, GROUP_LIMIT);
     const rest = group.videos.length - shown.length;
-    const name = sub.name || `${KIND_LABEL[sub.type]} ${sub.id}`;
+    const name = displayName(sub);
     return el("div", { class: "card group", dataset: { key, collapsed: String(isCollapsed) } }, [
       el("header", {}, [
         el(
@@ -352,7 +354,7 @@ function createUnwatched() {
           [icon("checkDouble")],
         ),
       ]),
-      el("ul", { class: "glist" }, shown.map((video) => videoRow(group, video))),
+      el("ul", { class: "glist" }, shown.map((video) => videoRow(video))),
       rest > 0
         ? el("button", {
             type: "button",
@@ -385,7 +387,11 @@ function createUnwatched() {
   }
 
   async function load() {
-    groups = await api(`/api/unwatched?order=${order}`);
+    const next = await api(`/api/unwatched?order=${order}`);
+    const json = JSON.stringify(next);
+    if (json === last) return;
+    last = json;
+    groups = next;
     render();
   }
 
@@ -420,6 +426,7 @@ function createSubscriptions() {
   let subs = [];
   let settings = { defaultIntervalSec: 3600, staleDays: 180 };
   const selected = new Set();
+  let last = "";
 
   const keyOf = (sub) => `${sub.type}:${sub.id}`;
 
@@ -439,11 +446,10 @@ function createSubscriptions() {
         el(
           "select",
           {
-            class: "iv-select",
-            "aria-label": `${sub.name} の取得の間隔`,
+            "aria-label": `${displayName(sub)} の取得の間隔`,
             onchange: async (event) => {
               const value = event.target.value === "" ? null : Number(event.target.value);
-              Object.assign(sub, await jsend("PATCH", `/api/subscriptions/${sub.type}/${sub.id}`, { intervalSec: value }));
+              await patchSub(sub, { intervalSec: value });
               render();
             },
           },
@@ -459,110 +465,116 @@ function createSubscriptions() {
   function subRow(sub) {
     const key = keyOf(sub);
     const isSelected = selected.has(key);
-    const name = sub.name || `${KIND_LABEL[sub.type]} ${sub.id}`;
-    return el("li", { class: "subrow-wrap", dataset: { key } }, [
-      el("div", { class: "subrow", dataset: { selected: String(isSelected) } }, [
-        el("input", {
-          class: "ck sub-check",
-          type: "checkbox",
-          "aria-label": `${name} を選ぶ`,
-          checked: isSelected,
-          onchange: (event) => {
-            if (event.target.checked) selected.add(key);
-            else selected.delete(key);
-            render();
-          },
-        }),
-        el("div", { class: "subbody" }, [
-          el("div", { class: "subtitlerow" }, [
-            el("span", { class: "kindbadge", text: KIND_KINDBADGE[sub.type] }),
-            el("a", { class: "subname", href: `/subscriptions/${sub.type}/${sub.id}`, text: name }),
-            el("span", { class: "muted small" }, [
-              "未視聴 ",
-              el("b", { class: "num strong", text: String(sub.unwatchedCount) }),
-              ` / ${sub.videoCount}`,
-            ]),
+    const name = displayName(sub);
+    const row = el("div", { class: "subrow", dataset: { selected: String(isSelected) } }, [
+      el("input", {
+        class: "ck sub-check",
+        type: "checkbox",
+        "aria-label": `${name} を選ぶ`,
+        checked: isSelected,
+        onchange: (event) => {
+          if (event.target.checked) selected.add(key);
+          else selected.delete(key);
+          row.dataset.selected = String(event.target.checked);
+          updateBatchBar();
+        },
+      }),
+      el("div", { class: "subbody" }, [
+        el("div", { class: "subtitlerow" }, [
+          el("span", { class: "kindbadge", text: KIND_KINDBADGE[sub.type] }),
+          el("a", { class: "subname", href: `/subscriptions/${sub.type}/${sub.id}`, text: name }),
+          el("span", { class: "muted small" }, [
+            "未視聴 ",
+            el("b", { class: "num strong", text: String(sub.unwatchedCount) }),
+            ` / ${sub.videoCount}`,
           ]),
-          el("div", { class: "submeta" }, [
-            el("span", {}, ["新着 ", el("span", { class: "num", text: sub.latestItemAt === null ? "—" : fmtDate(sub.latestItemAt) })]),
-            el("span", {}, ["最後に取得 ", el("span", { class: "num", text: sub.fetchedAt === null ? "—" : fmtDateTime(sub.fetchedAt) })]),
-            el("span", {}, ["次の取得 ", el("span", { class: "num", text: sub.nextFetchAt === null ? "—" : fmtDateTime(sub.nextFetchAt) })]),
-          ]),
-          sub.error === null
-            ? null
-            : el("p", {
-                class: "errbox",
-                role: "status",
-                text: `取得に失敗しました（${sub.error.status} ${sub.error.code}）・${fmtDateTime(sub.error.at)}`,
-              }),
-          el("div", { class: "subops" }, [
-            el("label", {}, [
-              el("input", {
-                class: "sw sw-enabled",
-                type: "checkbox",
-                checked: sub.enabled,
-                "aria-label": `${name} の新着チェック`,
-                onchange: async (event) => {
-                  Object.assign(sub, await jsend("PATCH", `/api/subscriptions/${sub.type}/${sub.id}`, { enabled: event.target.checked }));
-                  render();
-                },
-              }),
-              "新着チェック",
-            ]),
-            el("label", {}, [
-              el("input", {
-                class: "sw sw-include",
-                type: "checkbox",
-                checked: sub.includeExisting,
-                "aria-label": `${name} の登録前の動画も出す`,
-                onchange: async (event) => {
-                  Object.assign(sub, await jsend("PATCH", `/api/subscriptions/${sub.type}/${sub.id}`, { includeExisting: event.target.checked }));
-                  render();
-                },
-              }),
-              "登録前の動画も出す",
-            ]),
-            intervalSelect(sub),
-            el("span", { class: "spacer" }),
-            el(
-              "button",
-              {
-                type: "button",
-                class: "btn-outline refresh-btn",
-                onclick: async (event) => {
-                  event.target.closest("button").disabled = true;
-                  try {
-                    Object.assign(sub, await api(`/api/subscriptions/${sub.type}/${sub.id}/refresh`, { method: "POST" }));
-                  } finally {
-                    render();
-                  }
-                },
-              },
-              [icon("refresh"), "今すぐ取得"],
-            ),
-            el("button", {
-              type: "button",
-              class: "btn-flat delete-btn",
-              text: "登録解除",
-              onclick: async () => {
-                await api(`/api/subscriptions/${sub.type}/${sub.id}`, { method: "DELETE" });
-                subs = subs.filter((s) => s !== sub);
-                selected.delete(key);
+        ]),
+        el("div", { class: "submeta" }, [
+          el("span", {}, ["新着 ", el("span", { class: "num", text: sub.latestItemAt === null ? "—" : fmtDate(sub.latestItemAt) })]),
+          el("span", {}, ["最後に取得 ", el("span", { class: "num", text: sub.fetchedAt === null ? "—" : fmtDateTime(sub.fetchedAt) })]),
+          el("span", {}, ["次の取得 ", el("span", { class: "num", text: sub.nextFetchAt === null ? "—" : fmtDateTime(sub.nextFetchAt) })]),
+        ]),
+        sub.error === null
+          ? null
+          : el("p", {
+              class: "errbox",
+              role: "status",
+              text: `取得に失敗しました（${sub.error.status} ${sub.error.code}）・${fmtDateTime(sub.error.at)}`,
+            }),
+        el("div", { class: "subops" }, [
+          el("label", {}, [
+            el("input", {
+              class: "sw sw-enabled",
+              type: "checkbox",
+              checked: sub.enabled,
+              "aria-label": `${name} の新着チェック`,
+              onchange: async (event) => {
+                await patchSub(sub, { enabled: event.target.checked });
                 render();
               },
             }),
+            "新着チェック",
           ]),
+          el("label", {}, [
+            el("input", {
+              class: "sw",
+              type: "checkbox",
+              checked: sub.includeExisting,
+              "aria-label": `${name} の登録前の動画も出す`,
+              onchange: async (event) => {
+                await patchSub(sub, { includeExisting: event.target.checked });
+                render();
+              },
+            }),
+            "登録前の動画も出す",
+          ]),
+          intervalSelect(sub),
+          el("span", { class: "spacer" }),
+          el(
+            "button",
+            {
+              type: "button",
+              class: "btn-outline",
+              onclick: async (event) => {
+                event.target.closest("button").disabled = true;
+                try {
+                  Object.assign(sub, await api(`/api/subscriptions/${sub.type}/${sub.id}/refresh`, { method: "POST" }));
+                } finally {
+                  render();
+                }
+              },
+            },
+            [icon("refresh"), "今すぐ取得"],
+          ),
+          el("button", {
+            type: "button",
+            class: "btn-flat",
+            text: "登録解除",
+            onclick: async () => {
+              await api(`/api/subscriptions/${sub.type}/${sub.id}`, { method: "DELETE" });
+              subs = subs.filter((s) => s !== sub);
+              selected.delete(key);
+              render();
+            },
+          }),
         ]),
       ]),
     ]);
+    return el("li", { class: "subrow-wrap", dataset: { key } }, [row]);
   }
 
   function render() {
     const shown = shownSubs();
-    const selectedShown = shown.filter((sub) => selected.has(keyOf(sub)));
     countEl.textContent = String(shown.length);
     setBadge(subs.reduce((sum, sub) => sum + sub.unwatchedCount, 0));
     listEl.replaceChildren(...shown.map(subRow));
+    updateBatchBar();
+  }
+
+  // 一括操作のバーと「すべて選ぶ」の状態を書き換える。
+  function updateBatchBar() {
+    const shown = shownSubs();
+    const selectedShown = shown.filter((sub) => selected.has(keyOf(sub)));
     bar.dataset.selected = String(selectedShown.length > 0);
     selCount.hidden = selectedShown.length === 0;
     selCount.textContent = `${selectedShown.length} 件を選択中`;
@@ -571,7 +583,11 @@ function createSubscriptions() {
   }
 
   async function load() {
-    [settings, subs] = await Promise.all([api("/api/settings"), api("/api/subscriptions")]);
+    const next = await Promise.all([api("/api/settings"), api("/api/subscriptions")]);
+    const json = JSON.stringify(next);
+    if (json === last) return;
+    last = json;
+    [settings, subs] = next;
     staleLabel.textContent = `新着が ${settings.staleDays} 日ない登録だけ`;
     render();
   }
@@ -608,7 +624,12 @@ function createSubscriptions() {
     const shown = shownSubs();
     if (selectAll.checked) for (const sub of shown) selected.add(keyOf(sub));
     else for (const sub of shown) selected.delete(keyOf(sub));
-    render();
+    for (const wrap of listEl.children) {
+      const isSelected = selected.has(wrap.dataset.key);
+      wrap.querySelector(".sub-check").checked = isSelected;
+      wrap.querySelector(".subrow").dataset.selected = String(isSelected);
+    }
+    updateBatchBar();
   });
 
   async function batch(action) {
@@ -622,7 +643,7 @@ function createSubscriptions() {
       if (!ok) return;
     }
     await jsend("POST", "/api/subscriptions/batch", { action, targets });
-    if (action === "delete") for (const key of targets.map((t) => `${t.type}:${t.id}`)) selected.delete(String(key));
+    if (action === "delete") selected.clear();
     await load();
   }
 
@@ -634,12 +655,13 @@ function createSubscriptions() {
     refreshAllBtn.disabled = true;
     try {
       await api("/api/refresh", { method: "POST" });
-      setTimeout(load, 5000);
-    } finally {
-      setTimeout(() => {
-        refreshAllBtn.disabled = false;
-      }, 5000);
+    } catch {
+      // 失敗しても 5 秒後にボタンを戻して読み直す
     }
+    setTimeout(() => {
+      refreshAllBtn.disabled = false;
+      load();
+    }, 5000);
   });
 
   load();
@@ -662,6 +684,7 @@ function createSubscriptionVideos(type, id) {
   let sub = null;
   let videos = [];
   let filter = "all";
+  let last = "";
 
   function updateCount() {
     countEl.replaceChildren("未視聴 ", el("b", { class: "num strong", text: String(sub.unwatchedCount) }), ` / 全 ${sub.videoCount}`);
@@ -686,19 +709,12 @@ function createSubscriptionVideos(type, id) {
               class: "statebtn",
               "aria-pressed": String(video.watched),
               title: "押して切り替え",
-              onclick: async () => {
-                const videoEl = videos.find((v) => v.id === video.id);
-                if (video.watched) {
-                  await api(`/api/watched/${video.id}`, { method: "DELETE" });
-                  videoEl.watched = false;
-                  sub.unwatchedCount += 1;
-                } else {
-                  await jsend("PUT", `/api/watched/${video.id}`);
-                  videoEl.watched = true;
-                  sub.unwatchedCount -= 1;
-                }
-                const row = bodyEl.querySelector(`tr[data-vid="${CSS.escape(video.id)}"]`);
-                if (row) setRowWatched(row, videoEl.watched);
+              onclick: async (event) => {
+                const watched = !video.watched;
+                await api(`/api/watched/${video.id}`, { method: watched ? "PUT" : "DELETE" });
+                video.watched = watched;
+                sub.unwatchedCount += watched ? -1 : 1;
+                setRowWatched(event.target.closest("tr"), watched);
                 updateCount();
               },
             },
@@ -708,16 +724,7 @@ function createSubscriptionVideos(type, id) {
         ]),
       ]),
       el("td", { class: "c-thumb" }, [videoThumb(video, "thumb-sm")]),
-      el("td", { class: "c-title" }, [
-        el("a", {
-          class: "rowtitle",
-          href: watchUrl(video.id),
-          target: "_blank",
-          rel: "noopener",
-          dataset: { vid: video.id, title: video.title },
-          text: video.title,
-        }),
-      ]),
+      el("td", { class: "c-title" }, [videoLink(video, "rowtitle", { text: video.title })]),
       el("td", { class: "c-dur", text: fmtDuration(video.duration) }),
       el("td", { class: "c-date datecell" }, [
         fmtDateTime(video.registeredAt),
@@ -733,12 +740,14 @@ function createSubscriptionVideos(type, id) {
 
   async function loadVideos() {
     videos = await api(`/api/subscriptions/${type}/${id}/videos?state=${filter}`);
+    last = JSON.stringify([sub, videos]);
     render();
   }
 
   async function load() {
+    let nextSub;
     try {
-      sub = await api(`/api/subscriptions/${type}/${id}`);
+      nextSub = await api(`/api/subscriptions/${type}/${id}`);
     } catch (error) {
       if (error.status === 404) {
         missingEl.hidden = false;
@@ -748,15 +757,22 @@ function createSubscriptionVideos(type, id) {
       }
       return;
     }
+    const nextVideos = await api(`/api/subscriptions/${type}/${id}/videos?state=${filter}`);
+    const json = JSON.stringify([nextSub, nextVideos]);
+    if (json === last) return;
+    last = json;
+    sub = nextSub;
+    videos = nextVideos;
     missingEl.hidden = true;
     tableEl.hidden = false;
     countEl.hidden = false;
     filterEl.hidden = false;
     kindEl.textContent = KIND_KINDBADGE[type];
-    nameEl.textContent = sub.name || `${KIND_LABEL[type]} ${sub.id}`;
-    mTitleEl.textContent = sub.name || `${KIND_LABEL[type]} ${sub.id}`;
+    const name = displayName(sub);
+    nameEl.textContent = name;
+    mTitleEl.textContent = name;
     extEl.href = listUrl(type, sub.id);
-    await loadVideos();
+    render();
     updateBadge();
   }
 
@@ -787,6 +803,7 @@ function createSubscriptionVideos(type, id) {
 function createHistory() {
   const histEl = document.getElementById("hist");
   let views = [];
+  let last = "";
 
   function render() {
     const days = new Map();
@@ -806,14 +823,7 @@ function createHistory() {
             items.map((view) =>
               el("li", { class: "histrow", dataset: { vid: view.videoId } }, [
                 el("div", { class: "histbody" }, [
-                  el("a", {
-                    class: "vtitle",
-                    href: watchUrl(view.videoId),
-                    target: "_blank",
-                    rel: "noopener",
-                    dataset: { vid: view.videoId, title: view.title },
-                    text: view.title,
-                  }),
+                  videoLink({ id: view.videoId, title: view.title }, "vtitle", { text: view.title }),
                   el("div", { class: "histmeta" }, [
                     el("span", { class: "num", text: fmtClock(view.at) }),
                     el("span", { class: view.source === "extension" ? "chip chip-ext" : "chip", text: view.source === "extension" ? "拡張" : "Web UI" }),
@@ -838,7 +848,11 @@ function createHistory() {
   }
 
   async function load() {
-    views = await api("/api/views");
+    const next = await api("/api/views");
+    const json = JSON.stringify(next);
+    if (json === last) return;
+    last = json;
+    views = next;
     render();
     updateBadge();
   }
@@ -857,21 +871,26 @@ function createSettings() {
   const importMsg = document.getElementById("import-msg");
   const wipeBtn = document.getElementById("wipe-btn");
   const wipeDialog = document.getElementById("wipe");
-  let settings = null;
+  let last = "";
 
-  function apply(settings_) {
-    settings = settings_;
+  function apply(settings) {
     intervalEl.value = String(settings.defaultIntervalSec);
     staleEl.value = String(settings.staleDays);
   }
 
   async function load() {
-    apply(await api("/api/settings"));
+    const next = await api("/api/settings");
+    const json = JSON.stringify(next);
+    if (json === last) return;
+    last = json;
+    apply(next);
     updateBadge();
   }
 
   async function patch(body) {
-    apply(await jsend("PATCH", "/api/settings", body));
+    const next = await jsend("PATCH", "/api/settings", body);
+    last = JSON.stringify(next);
+    apply(next);
   }
 
   intervalEl.addEventListener("change", () => patch({ defaultIntervalSec: Number(intervalEl.value) }));

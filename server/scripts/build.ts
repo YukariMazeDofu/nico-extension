@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { build } from "esbuild";
+import type { BuildOptions } from "esbuild";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, "dist");
@@ -28,6 +29,19 @@ async function buildAsset(name: string): Promise<string> {
   return `/${hashed}`;
 }
 
+// サーバーと死活の確認に共通の esbuild の設定。
+const serverOptions: BuildOptions = {
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node26",
+  minifySyntax: true,
+  minifyWhitespace: true,
+  treeShaking: true,
+  legalComments: "none",
+  sourcemap: false,
+};
+
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(publicOut, { recursive: true });
 
@@ -39,35 +53,19 @@ for (const name of ["manifest.webmanifest", "icon-192.png", "icon-512.png"]) {
 }
 
 await build({
+  ...serverOptions,
   entryPoints: [join(root, "src", "main.ts")],
   outfile: join(dist, "server.mjs"),
-  bundle: true,
-  platform: "node",
-  format: "esm",
-  target: "node26",
-  minifySyntax: true,
-  minifyWhitespace: true,
-  treeShaking: true,
   define: {
     "process.env.NODE_ENV": '"production"',
     "__WEBUI_ASSETS__": JSON.stringify({ js, css }),
   },
-  legalComments: "none",
-  sourcemap: false,
 });
 
 await build({
+  ...serverOptions,
   entryPoints: [join(root, "src", "healthcheck.ts")],
   outfile: join(dist, "healthcheck.mjs"),
-  bundle: true,
-  platform: "node",
-  format: "esm",
-  target: "node26",
-  minifySyntax: true,
-  minifyWhitespace: true,
-  treeShaking: true,
-  legalComments: "none",
-  sourcemap: false,
 });
 
 console.log(`dist/server.mjs dist/healthcheck.mjs js=${js} css=${css}`);

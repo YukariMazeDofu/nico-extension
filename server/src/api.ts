@@ -1,12 +1,22 @@
 // `/api` の通信。ボディと応答は JSON。CORS のヘッダーは返さない。
-// ボディを持つ通信は `Content-Type: application/json` だけを受け付け、ほかは 415。
+// 空でないボディを持つ通信は `Content-Type: application/json` だけを受け付け、ほかは 415。
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { Db } from "./db.ts";
+import type { Db, SubscriptionPatch } from "./db.ts";
 import type { Fetcher, FetchOutcome } from "./fetcher.ts";
 import { accountId } from "./account.ts";
-import { exportFilename, parseExportData, INTERVALS, intervalOk, LIST_ID, LIST_TYPES, STALE_DAYS, VIDEO_ID } from "./transfer.ts";
-import type { ListType, View } from "./types.ts";
+import {
+  exportFilename,
+  intervalOk,
+  isDefaultInterval,
+  isListKey,
+  isRecord,
+  isStaleDays,
+  isView,
+  parseExportData,
+  VIDEO_ID,
+} from "./transfer.ts";
+import type { ListKey, ListType } from "./types.ts";
 
 export interface ApiOptions {
   minIntervalSec: number;
@@ -21,10 +31,6 @@ class HttpError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function route(handler: (c: Context) => Response | Promise<Response>): (c: Context) => Promise<Response> {
   return async (c) => {
     try {
@@ -37,13 +43,10 @@ function route(handler: (c: Context) => Response | Promise<Response>): (c: Conte
   };
 }
 
-function listKey(c: Context): { type: ListType; id: string } {
-  const type = c.req.param("type");
-  const id = c.req.param("id");
-  if (typeof type !== "string" || typeof id !== "string" || !LIST_TYPES.includes(type) || !LIST_ID.test(id)) {
-    throw new HttpError(400, "種類と ID は mylist・series・user と数字");
-  }
-  return { type: type as ListType, id };
+function listKey(c: Context): ListKey {
+  const key: unknown = { type: c.req.param("type"), id: c.req.param("id") };
+  if (!isListKey(key)) throw new HttpError(400, "種類と ID は mylist・series・user と数字");
+  return key;
 }
 
 async function readBody(c: Context): Promise<unknown> {
@@ -56,15 +59,9 @@ async function readBody(c: Context): Promise<unknown> {
   }
 }
 
-interface SubscriptionBody {
-  includeExisting?: boolean;
-  enabled?: boolean;
-  intervalSec?: number | null;
-}
-
-function parseSubscriptionBody(body: unknown, minIntervalSec: number): SubscriptionBody {
+function parseSubscriptionBody(body: unknown, minIntervalSec: number): SubscriptionPatch {
   if (!isRecord(body)) throw new HttpError(400, "body が object でない");
-  const out: SubscriptionBody = {};
+  const out: SubscriptionPatch = {};
   if ("includeExisting" in body) {
     if (typeof body.includeExisting !== "boolean") throw new HttpError(400, "includeExisting が真偽値でない");
     out.includeExisting = body.includeExisting;
@@ -93,17 +90,10 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
     return c.json(db.subscription(account, type, id));
   };
 
+  // ボディをここで読み、空でなければ JSON の内容型だけを通過させる。以降の通信は同じボディを読み直せる。
   api.use("*", async (c, next) => {
-    const method = c.req.method;
-    if (method === "POST" || method === "PUT" || method === "PATCH") {
-      const length = c.req.raw.headers.get("content-length");
-      const encoding = c.req.raw.headers.get("transfer-encoding");
-      if ((length !== null && length !== "0") || encoding !== null) {
-        const type = c.req.raw.headers.get("content-type") ?? "";
-        if (!type.toLowerCase().startsWith("application/json")) {
-          return c.json({ error: "Content-Type は application/json" }, 415);
-        }
-      }
+    if ((await c.req.text()) !== "" && !(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json")) {
+      return c.json({ error: "Content-Type は application/json" }, 415);
     }
     await next();
   });
@@ -173,18 +163,10 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
         throw new HttpError(400, "action は delete・enable・disable");
       }
       if (!Array.isArray(body.targets)) throw new HttpError(400, "targets が配列でない");
-      const targets: { type: ListType; id: string }[] = [];
+      const targets: ListKey[] = [];
       for (const target of body.targets) {
-        if (
-          !isRecord(target) ||
-          typeof target.type !== "string" ||
-          !LIST_TYPES.includes(target.type) ||
-          typeof target.id !== "string" ||
-          !LIST_ID.test(target.id)
-        ) {
-          throw new HttpError(400, "targets の形が違う");
-        }
-        targets.push({ type: target.type as ListType, id: target.id });
+        if (!isListKey(target)) throw new HttpError(400, "targets の形が違う");
+        targets.push(target);
       }
       db.batchSubscriptions(account, action, targets);
       return c.body(null, 204);
@@ -252,11 +234,13 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
     "/watched",
     route(async (c) => {
       const body = await readBody(c);
-      if (!isRecord(body) || !Array.isArray(body.videoIds) || !body.videoIds.every((v) => typeof v === "string" && VIDEO_ID.test(v))) {
-        throw new HttpError(400, "videoIds の形が違う");
+      if (!isRecord(body) || !Array.isArray(body.videoIds)) throw new HttpError(400, "videoIds の形が違う");
+      const videoIds: string[] = [];
+      for (const videoId of body.videoIds) {
+        if (typeof videoId !== "string" || !VIDEO_ID.test(videoId)) throw new HttpError(400, "videoIds の形が違う");
+        videoIds.push(videoId);
       }
-      const now = Date.now();
-      for (const videoId of body.videoIds as string[]) db.setWatched(account, videoId, now);
+      db.setWatchedMany(account, videoIds, Date.now());
       return c.body(null, 204);
     }),
   );
@@ -267,23 +251,9 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
     route(async (c) => {
       const body = await readBody(c);
       if (!Array.isArray(body)) throw new HttpError(400, "body が View[] でない");
-      for (const item of body) {
-        if (
-          !isRecord(item) ||
-          typeof item.videoId !== "string" ||
-          !VIDEO_ID.test(item.videoId) ||
-          typeof item.title !== "string" ||
-          typeof item.at !== "number" ||
-          !Number.isInteger(item.at) ||
-          (item.source !== "extension" && item.source !== "webui")
-        ) {
-          throw new HttpError(400, "View の形が違う");
-        }
-      }
-      for (const item of body as unknown as View[]) {
-        db.addView(account, item);
-        db.setWatched(account, item.videoId, item.at);
-      }
+      const views = body;
+      if (!views.every(isView)) throw new HttpError(400, "View の形が違う");
+      db.addViews(account, views);
       return c.body(null, 204);
     }),
   );
@@ -315,14 +285,12 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
       if (!isRecord(body)) throw new HttpError(400, "body が object でない");
       const settings = db.getSettings(account);
       if ("defaultIntervalSec" in body) {
-        const value = body.defaultIntervalSec;
-        if (typeof value !== "number" || !INTERVALS.includes(value)) throw new HttpError(400, "defaultIntervalSec が違う");
-        settings.defaultIntervalSec = value;
+        if (!isDefaultInterval(body.defaultIntervalSec)) throw new HttpError(400, "defaultIntervalSec が違う");
+        settings.defaultIntervalSec = body.defaultIntervalSec;
       }
       if ("staleDays" in body) {
-        const value = body.staleDays;
-        if (typeof value !== "number" || !STALE_DAYS.includes(value)) throw new HttpError(400, "staleDays が違う");
-        settings.staleDays = value;
+        if (!isStaleDays(body.staleDays)) throw new HttpError(400, "staleDays が違う");
+        settings.staleDays = body.staleDays;
       }
       db.setSettings(account, settings);
       db.recomputeAllNextFetch();
