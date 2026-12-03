@@ -42,13 +42,14 @@ export function isListKey(value: unknown): value is ListKey {
   );
 }
 
-// 履歴 1 件。
+// 履歴 1 件。`thumbnailUrl` は省ける。
 export function isView(value: unknown): value is View {
   return (
     isRecord(value) &&
     typeof value.videoId === "string" &&
     VIDEO_ID.test(value.videoId) &&
     typeof value.title === "string" &&
+    (value.thumbnailUrl === undefined || value.thumbnailUrl === null || typeof value.thumbnailUrl === "string") &&
     isInteger(value.at) &&
     (value.source === "extension" || value.source === "webui")
   );

@@ -1,5 +1,6 @@
 // 一覧の API（docs/spec/niconico/lists.md）の呼び出しと、動画の形の変換。
 // ニコニコへのリクエストどうしは `setRequestGapMs` の間隔以上空ける。
+import type { ListOwner } from "./types.ts";
 
 const BASE = "https://nvapi.nicovideo.jp";
 export const MAX_PAGES = 200;
@@ -29,6 +30,8 @@ interface Json {
 function asRecord(value: unknown): Json {
   return typeof value === "object" && value !== null ? (value as Json) : {};
 }
+
+const stringOrNull = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
 async function request(path: string): Promise<Json> {
   const wait = lastRequestAt + requestGapMs - Date.now();
@@ -80,16 +83,23 @@ export interface FetchedItem {
 
 export interface FetchedList {
   name: string;
+  thumbnailUrl: string | null;
+  owner: ListOwner | null;
   items: FetchedItem[];
 }
 
 export async function fetchMylist(id: string): Promise<FetchedList> {
   const items: FetchedItem[] = [];
   let name = "";
+  let owner: ListOwner | null = null;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const data = await request(`/v2/mylists/${id}?page=${page}&pageSize=100`);
     const mylist = asRecord(data.mylist);
     if (typeof mylist.name === "string") name = mylist.name;
+    const rawOwner = asRecord(mylist.owner);
+    if (typeof rawOwner.id === "string") {
+      owner = { id: rawOwner.id, name: stringOrNull(rawOwner.name) ?? rawOwner.id, iconUrl: stringOrNull(rawOwner.iconUrl) };
+    }
     const rawItems = Array.isArray(mylist.items) ? mylist.items : [];
     for (const item of rawItems) {
       const entry = asRecord(item);
@@ -100,23 +110,33 @@ export async function fetchMylist(id: string): Promise<FetchedList> {
     }
     if (mylist.hasNext !== true || rawItems.length === 0) break;
   }
-  return { name, items };
+  return { name, thumbnailUrl: items.length === 0 ? null : stringOrNull(items[0].video.thumbnailUrl), owner, items };
 }
 
 export async function fetchSeries(id: string): Promise<FetchedList> {
   const items: FetchedItem[] = [];
   let name = "";
+  let thumbnailUrl: string | null = null;
+  let owner: ListOwner | null = null;
   let total = 0;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const data = await request(`/v2/series/${id}?page=${page}&pageSize=100`);
     const detail = asRecord(data.detail);
     if (typeof detail.title === "string") name = detail.title;
+    thumbnailUrl = stringOrNull(detail.thumbnailUrl);
+    // 投稿者はユーザーのシリーズだけが持つ。
+    const rawOwner = asRecord(detail.owner);
+    const user = asRecord(rawOwner.user);
+    owner =
+      rawOwner.type === "user" && typeof rawOwner.id === "string"
+        ? { id: rawOwner.id, name: stringOrNull(user.nickname) ?? rawOwner.id, iconUrl: stringOrNull(asRecord(user.icons).small) }
+        : null;
     if (typeof data.totalCount === "number") total = data.totalCount;
     const rawItems = Array.isArray(data.items) ? data.items : [];
     for (const item of rawItems) items.push({ video: toVideo(asRecord(item).video), addedAt: null });
     if (rawItems.length === 0 || items.length >= total) break;
   }
-  return { name, items };
+  return { name, thumbnailUrl, owner, items };
 }
 
 export interface UserVideosPage {
@@ -133,9 +153,9 @@ export async function fetchUserVideosPage(id: string, page: number): Promise<Use
   };
 }
 
-// ユーザーの名前。削除済み・非公開のユーザーは 404 になる。
-export async function fetchUserName(id: string): Promise<string> {
+// ユーザーの名前とアイコン。削除済み・非公開のユーザーは 404 になる。
+export async function fetchUser(id: string): Promise<ListOwner> {
   const user = asRecord((await request(`/v1/users/${id}`)).user);
   if (typeof user.nickname !== "string") throw new NicoError(0, "BAD_RESPONSE");
-  return user.nickname;
+  return { id, name: user.nickname, iconUrl: stringOrNull(asRecord(user.icons).small) };
 }

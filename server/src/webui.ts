@@ -1,5 +1,6 @@
 // Web UI の HTML。`hono/html` のテンプレートで組み立て、画面ごとのパスを返す。
-// 一覧のデータはブラウザが `/api` から読む。静的なファイルは `public/` から配信する。
+// 一覧のデータはブラウザが `/api` から読む。上端のタブの未視聴の件数のバッジには今の件数を入れて返す。
+// 静的なファイルは `public/` から配信する。
 // 本番のビルドでは esbuild の `define` がハッシュ付きのファイル名を `__WEBUI_ASSETS__` に入れる。
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -7,6 +8,8 @@ import { html } from "hono/html";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { accountId } from "./account.ts";
+import type { Db } from "./db.ts";
 import { INTERVALS, LIST_ID, LIST_TYPES, STALE_DAYS } from "./transfer.ts";
 
 declare const __WEBUI_ASSETS__: { js: string; css: string };
@@ -34,12 +37,12 @@ const screens = [
 ];
 
 // 上端と下端のタブ。アイコンを出すのは下端だけで、未視聴の件数バッジを出すのは上端だけ。
-function nav(cls: "topnav" | "bottomnav", current: string) {
+function nav(cls: "topnav" | "bottomnav", current: string, unwatchedCount: number) {
   const top = cls === "topnav";
   return html`<nav class="${cls}" aria-label="画面">
     ${screens.map(
       (screen) => html`<a href="${screen.href}"${current === screen.key ? html` aria-current="page"` : ""}>${top ? "" : screen.icon}${screen.label}${
-        top && screen.key === "unwatched" ? html`<span class="badge" id="nav-count" hidden></span>` : ""
+        top && screen.key === "unwatched" ? html`<span class="badge" id="nav-count"${unwatchedCount > 0 ? "" : html` hidden`}>${unwatchedCount}</span>` : ""
       }</a>`,
     )}
   </nav>`;
@@ -49,7 +52,16 @@ function nav(cls: "topnav" | "bottomnav", current: string) {
 const intervalLabel = (sec: number): string => (sec === 604800 ? "1 週間" : sec === 86400 ? "1 日" : `${sec / 3600} 時間`);
 const staleLabel = (days: number): string => (days === 365 ? "1 年" : `${days} 日`);
 
-function layout(options: { title: string; current: string; nav?: string; mobileTitle: ReturnType<typeof html>; body: ReturnType<typeof html>; dialogs?: ReturnType<typeof html> }) {
+interface PageOptions {
+  title: string;
+  current: string;
+  nav?: string;
+  mobileTitle: ReturnType<typeof html>;
+  body: ReturnType<typeof html>;
+  dialogs?: ReturnType<typeof html>;
+}
+
+function layout(options: PageOptions, unwatchedCount: number) {
   const navKey = options.nav ?? options.current;
   return html`<!doctype html>
 <html lang="ja">
@@ -68,12 +80,12 @@ function layout(options: { title: string; current: string; nav?: string; mobileT
     <header class="apphead">
       <div class="wrap head-pc">
         <a class="brand" href="/">${logoIcon}未視聴リスト</a>
-        ${nav("topnav", navKey)}
+        ${nav("topnav", navKey, unwatchedCount)}
       </div>
       <div class="wrap head-m">${options.mobileTitle}</div>
     </header>
     <main class="wrap">${options.body}</main>
-    ${nav("bottomnav", navKey)}
+    ${nav("bottomnav", navKey, unwatchedCount)}
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>
       <p id="confirm-msg"></p>
@@ -90,13 +102,8 @@ function layout(options: { title: string; current: string; nav?: string; mobileT
 </html>`;
 }
 
-function page(c: Context, options: Parameters<typeof layout>[0]) {
-  c.header("Cache-Control", "no-cache");
-  return c.html(layout(options));
-}
-
-function unwatchedPage(c: Context) {
-  return page(c, {
+function unwatchedPage(): PageOptions {
+  return {
     title: "未視聴",
     current: "unwatched",
     mobileTitle: html`<h1>未視聴 <span class="muted" id="m-unw-count"></span></h1>
@@ -115,11 +122,11 @@ function unwatchedPage(c: Context) {
       <span class="summary" id="unw-summary"></span>
     </div>
     <div id="kinds" class="kinds"></div>`,
-  });
+  };
 }
 
-function subscriptionsPage(c: Context) {
-  return page(c, {
+function subscriptionsPage(): PageOptions {
+  return {
     title: "登録",
     current: "subscriptions",
     mobileTitle: html`<h1>登録</h1>`,
@@ -153,11 +160,11 @@ function subscriptionsPage(c: Context) {
       </div>
       <ul id="sub-list" class="card sublist"></ul>
     </section>`,
-  });
+  };
 }
 
-function subscriptionVideosPage(c: Context) {
-  return page(c, {
+function subscriptionVideosPage(): PageOptions {
+  return {
     title: "登録の動画",
     current: "subscription-videos",
     nav: "subscriptions",
@@ -197,20 +204,20 @@ function subscriptionVideosPage(c: Context) {
         <tbody id="sv-body"></tbody>
       </table>
     </div>`,
-  });
+  };
 }
 
-function historyPage(c: Context) {
-  return page(c, {
+function historyPage(): PageOptions {
+  return {
     title: "履歴",
     current: "history",
     mobileTitle: html`<h1>履歴</h1>`,
     body: html`<div id="hist" class="hist"></div>`,
-  });
+  };
 }
 
-function settingsPage(c: Context) {
-  return page(c, {
+function settingsPage(): PageOptions {
+  return {
     title: "設定",
     current: "settings",
     mobileTitle: html`<h1>設定</h1>`,
@@ -257,24 +264,30 @@ function settingsPage(c: Context) {
         </div>
       </form>
     </dialog>`,
-  });
+  };
 }
 
 const HASHED_ASSET = /^\/app\.[0-9a-f]{8,}\.(?:js|css)$/;
 
-export function createWebui(): Hono {
+export function createWebui(db: Db): Hono {
   const webui = new Hono();
+  const account = accountId();
+  const page = (c: Context, options: PageOptions) => {
+    c.header("Cache-Control", "no-cache");
+    const unwatchedCount = db.subscriptions(account).reduce((sum, sub) => sum + sub.unwatchedCount, 0);
+    return c.html(layout(options, unwatchedCount));
+  };
 
-  webui.get("/", unwatchedPage);
-  webui.get("/subscriptions", subscriptionsPage);
+  webui.get("/", (c) => page(c, unwatchedPage()));
+  webui.get("/subscriptions", (c) => page(c, subscriptionsPage()));
   webui.get("/subscriptions/:type/:id", (c) => {
     const type = c.req.param("type") ?? "";
     const id = c.req.param("id") ?? "";
     if (!LIST_TYPES.includes(type) || !LIST_ID.test(id)) return c.notFound();
-    return subscriptionVideosPage(c);
+    return page(c, subscriptionVideosPage());
   });
-  webui.get("/history", historyPage);
-  webui.get("/settings", settingsPage);
+  webui.get("/history", (c) => page(c, historyPage()));
+  webui.get("/settings", (c) => page(c, settingsPage()));
 
   // 静的なファイル: ハッシュ付きは永遠に、ほかはそのつど確認する。
   webui.get(

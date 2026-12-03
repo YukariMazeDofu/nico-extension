@@ -77,6 +77,17 @@ function parseSubscriptionBody(body: unknown, minIntervalSec: number): Subscript
   return out;
 }
 
+// `{videoIds: string[]}` のボディ。
+function parseVideoIds(body: unknown): string[] {
+  if (!isRecord(body) || !Array.isArray(body.videoIds)) throw new HttpError(400, "videoIds の形が違う");
+  const videoIds: string[] = [];
+  for (const videoId of body.videoIds) {
+    if (typeof videoId !== "string" || !VIDEO_ID.test(videoId)) throw new HttpError(400, "videoIds の形が違う");
+    videoIds.push(videoId);
+  }
+  return videoIds;
+}
+
 export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
   const api = new Hono();
   const account = accountId();
@@ -233,14 +244,15 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
   api.post(
     "/watched",
     route(async (c) => {
-      const body = await readBody(c);
-      if (!isRecord(body) || !Array.isArray(body.videoIds)) throw new HttpError(400, "videoIds の形が違う");
-      const videoIds: string[] = [];
-      for (const videoId of body.videoIds) {
-        if (typeof videoId !== "string" || !VIDEO_ID.test(videoId)) throw new HttpError(400, "videoIds の形が違う");
-        videoIds.push(videoId);
-      }
-      db.setWatchedMany(account, videoIds, Date.now());
+      db.setWatchedMany(account, parseVideoIds(await readBody(c)), Date.now());
+      return c.body(null, 204);
+    }),
+  );
+
+  api.delete(
+    "/watched",
+    route(async (c) => {
+      db.removeWatchedMany(account, parseVideoIds(await readBody(c)));
       return c.body(null, 204);
     }),
   );

@@ -2,7 +2,18 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { ACCOUNT_ID } from "./account.ts";
 import type { NicoVideo } from "./nico.ts";
-import type { ExportData, ExportSubscription, ListKey, ListType, Settings, Subscription, UnwatchedGroup, Video, View } from "./types.ts";
+import type {
+  ExportData,
+  ExportSubscription,
+  ListKey,
+  ListOwner,
+  ListType,
+  Settings,
+  Subscription,
+  UnwatchedGroup,
+  Video,
+  View,
+} from "./types.ts";
 
 export const DEFAULT_SETTINGS: Settings = { defaultIntervalSec: 3600, staleDays: 180 };
 
@@ -77,10 +88,26 @@ CREATE INDEX idx_lists_next_fetch ON lists (next_fetch_at);
 CREATE INDEX idx_views_account_at ON views (account_id, at);
 `;
 
+// 版 2: 一覧のサムネイルと投稿者、履歴のサムネイル。
+const MIGRATION_2 = `
+ALTER TABLE lists ADD COLUMN thumbnail_url TEXT;
+ALTER TABLE lists ADD COLUMN owner_id TEXT;
+ALTER TABLE lists ADD COLUMN owner_name TEXT;
+ALTER TABLE lists ADD COLUMN owner_icon_url TEXT;
+ALTER TABLE views ADD COLUMN thumbnail_url TEXT;
+`;
+
+// 版ごとのスキーマの変更。添字 + 1 が版。
+const MIGRATIONS = [DDL, MIGRATION_2];
+
 type Row = Record<string, unknown>;
 
 function intOrNull(v: unknown): number | null {
   return v === null || v === undefined ? null : Number(v);
+}
+
+function strOrNull(v: unknown): string | null {
+  return v === null || v === undefined ? null : String(v);
 }
 
 // 未視聴の条件。「一覧に基準の取得日時があり、includeExisting の規則で対象で、まだ視聴していない」。
@@ -93,6 +120,8 @@ export interface FullFetchResult {
   type: ListType;
   id: string;
   name: string;
+  thumbnailUrl: string | null;
+  owner: ListOwner | null;
   now: number;
   latestItemAt: number | null;
   videos: NicoVideo[];
@@ -101,7 +130,7 @@ export interface FullFetchResult {
 
 export interface UserFetchResult {
   id: string;
-  name: string;
+  owner: ListOwner;
   now: number;
   videos: NicoVideo[];
   newVideoIds: string[];
@@ -128,7 +157,8 @@ interface SubInternal {
 const SUB_SELECT = `
 SELECT s.type AS type, s.list_id AS list_id, s.include_existing AS include_existing, s.enabled AS enabled,
        s.interval_sec AS interval_sec, s.created_at AS created_at, s.baseline_at AS baseline_at,
-       l.name AS name, l.fetched_at AS fetched_at, l.next_fetch_at AS next_fetch_at, l.latest_item_at AS latest_item_at,
+       l.name AS name, l.thumbnail_url AS thumbnail_url, l.owner_id AS owner_id, l.owner_name AS owner_name,
+       l.owner_icon_url AS owner_icon_url, l.fetched_at AS fetched_at, l.next_fetch_at AS next_fetch_at, l.latest_item_at AS latest_item_at,
        l.error_status AS error_status, l.error_code AS error_code, l.error_at AS error_at,
        (SELECT COUNT(*) FROM list_items li WHERE li.type = s.type AND li.list_id = s.list_id) AS video_count,
        (SELECT COUNT(*) FROM list_items li
@@ -143,6 +173,12 @@ SELECT li.video_id AS video_id, li.added_at AS added_at, li.first_seen_at AS fir
        (SELECT COUNT(*) FROM watched w WHERE w.account_id = ?1 AND w.video_id = li.video_id) AS watched_count
 FROM list_items li JOIN videos v ON v.id = li.video_id
 WHERE li.type = ?2 AND li.list_id = ?3`;
+
+// 履歴のサムネイルは、履歴にないときは動画の情報のもの。
+const VIEW_SELECT = `
+SELECT vw.video_id AS video_id, vw.title AS title, vw.at AS at, vw.source AS source,
+       COALESCE(vw.thumbnail_url, NULLIF(v.thumbnail_url, '')) AS thumbnail_url
+FROM views vw LEFT JOIN videos v ON v.id = vw.video_id`;
 
 // 1 トランザクションでまとめ、失敗したら戻して投げ直す。
 function transact<T>(db: DatabaseSync, fn: () => T): T {
@@ -256,12 +292,14 @@ export class Db {
     this.watchedDelAccount = p("DELETE FROM watched WHERE account_id = ?");
     this.watchedExport = p("SELECT video_id, at FROM watched WHERE account_id = ?");
 
-    this.viewIns = p("INSERT OR IGNORE INTO views (account_id, video_id, at, title, source) VALUES (?, ?, ?, ?, ?)");
+    this.viewIns = p(
+      "INSERT OR IGNORE INTO views (account_id, video_id, at, title, thumbnail_url, source) VALUES (?, ?, ?, ?, ?, ?)",
+    );
     this.viewsList = p(
-      "SELECT video_id, title, at, source FROM views WHERE account_id = ?1 AND (?2 IS NULL OR at < ?2) ORDER BY at DESC LIMIT ?3",
+      `${VIEW_SELECT} WHERE vw.account_id = ?1 AND (?2 IS NULL OR vw.at < ?2) ORDER BY vw.at DESC LIMIT ?3`,
     );
     this.viewsDelAccount = p("DELETE FROM views WHERE account_id = ?");
-    this.viewsExport = p("SELECT video_id, title, at, source FROM views WHERE account_id = ?");
+    this.viewsExport = p(`${VIEW_SELECT} WHERE vw.account_id = ?`);
 
     this.listRow = p("SELECT fetched_at, latest_item_at, error_at FROM lists WHERE type = ? AND id = ?");
     this.listDue = p(
@@ -269,9 +307,12 @@ export class Db {
     );
     this.listAll = p("SELECT type, id FROM lists");
     this.listUpsertFetch = p(
-      `INSERT INTO lists (type, id, name, fetched_at, next_fetch_at, latest_item_at) VALUES (?, ?, ?, ?, NULL, ?)
-       ON CONFLICT (type, id) DO UPDATE SET name = excluded.name, fetched_at = excluded.fetched_at,
-         latest_item_at = excluded.latest_item_at, error_status = NULL, error_code = NULL, error_at = NULL`,
+      `INSERT INTO lists (type, id, name, thumbnail_url, owner_id, owner_name, owner_icon_url, fetched_at, next_fetch_at, latest_item_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+       ON CONFLICT (type, id) DO UPDATE SET name = excluded.name, thumbnail_url = excluded.thumbnail_url,
+         owner_id = excluded.owner_id, owner_name = excluded.owner_name, owner_icon_url = excluded.owner_icon_url,
+         fetched_at = excluded.fetched_at, latest_item_at = excluded.latest_item_at,
+         error_status = NULL, error_code = NULL, error_at = NULL`,
     );
     this.listErrorSet = p(
       `INSERT INTO lists (type, id, name, error_status, error_code, error_at) VALUES (?, ?, '', ?, ?, ?)
@@ -366,6 +407,11 @@ export class Db {
             : { status: errorStatus, code: String(row.error_code), at: Number(row.error_at) },
         unwatchedCount: Number(row.unwatched_count),
         videoCount: Number(row.video_count),
+        thumbnailUrl: strOrNull(row.thumbnail_url),
+        owner:
+          row.owner_id === null || row.owner_id === undefined
+            ? null
+            : { id: String(row.owner_id), name: String(row.owner_name), iconUrl: strOrNull(row.owner_icon_url) },
       },
       baselineAt: intOrNull(row.baseline_at),
     };
@@ -461,12 +507,24 @@ export class Db {
     for (const row of this.listAll.all() as Row[]) this.recomputeNextFetch(String(row.type) as ListType, String(row.id));
   }
 
+  private upsertList(
+    type: ListType,
+    id: string,
+    name: string,
+    thumbnailUrl: string | null,
+    owner: ListOwner | null,
+    now: number,
+    latestItemAt: number | null,
+  ): void {
+    this.listUpsertFetch.run(type, id, name, thumbnailUrl, owner?.id ?? null, owner?.name ?? null, owner?.iconUrl ?? null, now, latestItemAt);
+  }
+
   applyFullFetch(result: FullFetchResult): void {
-    const { type, id, name, now, latestItemAt, videos, items } = result;
+    const { type, id, name, thumbnailUrl, owner, now, latestItemAt, videos, items } = result;
     this.tx(() => {
       // どのアカウントの登録もない一覧には何も書かない。
       if (this.subForList.get(type, id) === undefined) return;
-      this.listUpsertFetch.run(type, id, name, now, latestItemAt);
+      this.upsertList(type, id, name, thumbnailUrl, owner, now, latestItemAt);
       const firstSeen = new Map<string, number>();
       for (const row of this.itemFirstSeen.all(type, id) as Row[]) firstSeen.set(String(row.video_id), Number(row.first_seen_at));
       for (const v of videos) this.videoUpsert.run(v.id, v.title, v.duration, v.registeredAt, v.thumbnailUrl, now);
@@ -478,7 +536,7 @@ export class Db {
   }
 
   applyUserFetch(result: UserFetchResult): void {
-    const { id, name, now, videos, newVideoIds } = result;
+    const { id, owner, now, videos, newVideoIds } = result;
     this.tx(() => {
       // どのアカウントの登録もない一覧には何も書かない。
       if (this.subForList.get("user", id) === undefined) return;
@@ -504,7 +562,7 @@ export class Db {
         latestItemAt = rows.length === 0 ? null : rows[0].registeredAt;
       }
       // 一覧の行は list_items（外部キー）より先に作る。
-      this.listUpsertFetch.run("user", id, name, now, latestItemAt);
+      this.upsertList("user", id, owner.name, null, owner, now, latestItemAt);
       for (const videoId of newVideoIds) this.itemIns.run("user", id, videoId, 0, null, now);
       if (rows !== null) rows.forEach((row, i) => this.itemSetPos.run(i, "user", id, row.videoId));
       this.baselineSet.run(now, "user", id);
@@ -538,6 +596,7 @@ export class Db {
     return {
       videoId: String(row.video_id),
       title: String(row.title),
+      thumbnailUrl: strOrNull(row.thumbnail_url),
       at: Number(row.at),
       source: String(row.source) as View["source"],
     };
@@ -595,11 +654,17 @@ export class Db {
     this.watchedDel.run(account, videoId);
   }
 
+  removeWatchedMany(account: string, videoIds: string[]): void {
+    this.tx(() => {
+      for (const videoId of videoIds) this.watchedDel.run(account, videoId);
+    });
+  }
+
   // 履歴を足し、その動画を視聴済みにする。同じ videoId と at の組は重ねない。
   addViews(account: string, views: View[]): void {
     this.tx(() => {
       for (const view of views) {
-        this.viewIns.run(account, view.videoId, view.at, view.title, view.source);
+        this.viewIns.run(account, view.videoId, view.at, view.title, view.thumbnailUrl ?? null, view.source);
         this.watchedIns.run(account, view.videoId, view.at);
       }
     });
@@ -653,7 +718,7 @@ export class Db {
         this.watchedIns.run(account, w.videoId, w.at);
       }
       for (const v of data.views) {
-        const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.source);
+        const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.thumbnailUrl ?? null, v.source);
         if (Number(run.changes) > 0) result.views += 1;
       }
       this.recomputeAllNextFetch();
@@ -679,10 +744,10 @@ export function openDb(path: string): Db {
     "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;",
   );
   const version = Number((db.prepare("PRAGMA user_version").get() as Row).user_version);
-  if (version < 1) {
+  for (let next = version + 1; next <= MIGRATIONS.length; next++) {
     transact(db, () => {
-      db.exec(DDL);
-      db.exec("PRAGMA user_version = 1");
+      db.exec(MIGRATIONS[next - 1]);
+      db.exec(`PRAGMA user_version = ${next}`);
     });
   }
   const store = new Db(db);

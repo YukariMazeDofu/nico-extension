@@ -21,17 +21,22 @@ from server_common import Api, Server, check, finish, wait_until
 NVAPI = "https://nvapi.nicovideo.jp"
 SUB_KEYS = {
     "type", "id", "name", "includeExisting", "enabled", "intervalSec", "createdAt",
-    "fetchedAt", "nextFetchAt", "latestItemAt", "error", "unwatchedCount", "videoCount",
+    "fetchedAt", "nextFetchAt", "latestItemAt", "error", "unwatchedCount", "videoCount", "thumbnailUrl", "owner",
 }
 VIDEO_KEYS = {"id", "title", "duration", "registeredAt", "addedAt", "thumbnailUrl", "watched", "existing"}
 
 
-def nvapi_total(path: str) -> int:
-    """ニコニコから直接の件数（`lists.md` の `totalCount` などに相当）。プロキシ設定に従う。"""
+def nvapi_data(path: str) -> dict:
+    """ニコニコから直接の応答の `data`。プロキシ設定に従う。"""
     req = urllib.request.Request(NVAPI + path, headers={"X-Frontend-Id": "6"})
     opener = urllib.request.build_opener()
     with opener.open(req, timeout=60) as res:
-        data = json.load(res)["data"]
+        return json.load(res)["data"]
+
+
+def nvapi_total(path: str) -> int:
+    """ニコニコから直接の件数（`lists.md` の `totalCount` などに相当）。"""
+    data = nvapi_data(path)
     if "mylist" in data:
         return int(data["mylist"]["totalItemCount"])
     return int(data["totalCount"])
@@ -98,7 +103,19 @@ def main() -> None:
             shape and defaults and series["videoCount"] == series_total and series["videoCount"] > 0 and series["fetchedAt"],
             f"(videoCount {series['videoCount']} / totalCount {series_total})",
         )
+        detail = nvapi_data("/v2/series/153335?page=1&pageSize=1")["detail"]
+        check(
+            "シリーズの一覧のサムネイルと投稿者",
+            series["thumbnailUrl"] == detail["thumbnailUrl"]
+            and series["owner"] == {"id": "73", "name": "TaQ", "iconUrl": detail["owner"]["user"]["icons"]["small"]},
+            f"({series['thumbnailUrl']} {series['owner']})",
+        )
         status, user = api.json("PUT", "/api/subscriptions/user/29")
+        check(
+            "ユーザーの一覧のサムネイルと投稿者",
+            user["thumbnailUrl"] is None and user["owner"] == {"id": "29", "name": "29", "iconUrl": None},
+            f"({user['thumbnailUrl']} {user['owner']})",
+        )
         check(
             "ユーザーの未視聴は 0 件",
             status == 200 and user["videoCount"] == user_total and user["unwatchedCount"] == 0 and user["includeExisting"] is False,
@@ -147,6 +164,16 @@ def main() -> None:
             after["unwatchedCount"] == before - 3 and all(v["watched"] for v in flagged),
             f"({before} -> {after['unwatchedCount']})",
         )
+        status, _ = api.json("DELETE", "/api/watched", body={"videoIds": [v0, v1, v2]})
+        restored = sub_get(api, "series", "153335")
+        unflagged = [v for v in api.json("GET", "/api/subscriptions/series/153335/videos")[1] if v["id"] in (v0, v1, v2)]
+        bad = api.json("DELETE", "/api/watched", body={"videoIds": ["x/y"]})[0]
+        check(
+            "まとめて外すとすべて未視聴に戻る",
+            status == 204 and restored["unwatchedCount"] == before and not any(v["watched"] for v in unflagged) and bad == 400,
+            f"({after['unwatchedCount']} -> {restored['unwatchedCount']})",
+        )
+        api.json("POST", "/api/watched", body={"videoIds": [v0, v1, v2]})
         base_at = int(time.time() * 1000)
         api.json(
             "POST", "/api/views",
@@ -154,9 +181,18 @@ def main() -> None:
                 {"videoId": v1, "title": "T1", "at": base_at - 200_000, "source": "extension"},
                 {"videoId": v2, "title": "T2", "at": base_at - 100_000, "source": "webui"},
                 {"videoId": v0, "title": "T0", "at": base_at - 50_000, "source": "extension"},
+                {"videoId": v2, "title": "T2", "thumbnailUrl": "https://example.invalid/t.jpg", "at": base_at - 20_000, "source": "extension"},
             ],
         )
         views = api.json("GET", "/api/views")[1]
+        thumbs = {v["id"]: v["thumbnailUrl"] for v in videos}
+        given = next(v for v in views if v["at"] == base_at - 20_000)
+        omitted = next(v for v in views if v["at"] == base_at - 50_000)
+        check(
+            "履歴のサムネイル（付けた値・一覧の動画の値）",
+            given["thumbnailUrl"] == "https://example.invalid/t.jpg" and omitted["thumbnailUrl"] == thumbs[v0] and bool(thumbs[v0]),
+            f"({given['thumbnailUrl']} {omitted['thumbnailUrl']})",
+        )
         check("履歴が新しい順に返る", all(a["at"] >= b["at"] for a, b in zip(views, views[1:])))
         page = api.json("GET", f"/api/views?limit=2&before={base_at - 150000}")[1]
         check(
@@ -211,6 +247,14 @@ def main() -> None:
             "マイリストの登録と件数一致",
             status == 200 and mylist["videoCount"] == mylist_total and mylist["videoCount"] > 0,
             f"(videoCount {mylist['videoCount']} / totalItemCount {mylist_total})",
+        )
+        nv_mylist = nvapi_data("/v2/mylists/2973737?page=1&pageSize=1")["mylist"]
+        nv_owner = nv_mylist["owner"]
+        check(
+            "マイリストの一覧のサムネイルと投稿者",
+            mylist["thumbnailUrl"] == nv_mylist["items"][0]["video"]["thumbnail"]["listingUrl"]
+            and mylist["owner"] == {"id": nv_owner["id"], "name": nv_owner["name"], "iconUrl": nv_owner["iconUrl"]},
+            f"({mylist['thumbnailUrl']} {mylist['owner']})",
         )
         if db is not None:
             conn = sqlite3.connect(db, timeout=15)
@@ -364,6 +408,9 @@ def main() -> None:
             "version 2 のファイルは 400 でデータが変わらない",
             status == 400 and counts_after2 == counts_after,
         )
+        legacy = dict(exported, views=[{"videoId": "sm9", "title": "旧形式", "at": 1, "source": "webui"}])
+        status, counts = api.json("POST", "/api/import", body=legacy)
+        check("履歴に thumbnailUrl のないファイルを取り込める", status == 200 and counts["views"] == 1, f"({status} {counts})")
 
         # --- 一覧の API の形 ---
         groups = api.json("GET", "/api/unwatched?order=old")[1]

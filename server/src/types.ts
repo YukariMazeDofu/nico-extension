@@ -15,6 +15,13 @@ export interface SubscriptionError {
   at: number;
 }
 
+// 一覧の投稿者。
+export interface ListOwner {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+}
+
 export interface Subscription {
   type: ListType;
   id: string;
@@ -29,6 +36,8 @@ export interface Subscription {
   error: SubscriptionError | null;
   unwatchedCount: number;
   videoCount: number;
+  thumbnailUrl: string | null;
+  owner: ListOwner | null;
 }
 
 export interface Video {
@@ -50,6 +59,7 @@ export interface UnwatchedGroup {
 export interface View {
   videoId: string;
   title: string;
+  thumbnailUrl: string | null;
   at: number;
   source: ViewSource;
 }
