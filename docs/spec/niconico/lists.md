@@ -32,9 +32,9 @@ ID はどれも数字。ユーザーのページのタブ（投稿動画・マ�
 - 存在しない一覧は 404 `NOT_FOUND`。
 - 動画の形は 3 つとも同じ。拡張と同期サーバーが使うのは `id`（動画 ID）・`title`・`duration`（秒）・`registeredAt`（投稿日時、ISO 8601）・`thumbnail.listingUrl`。
 - マイリストの項目の `addedAt` はマイリストに入れた日時。
-- 一覧の名前は、マイリストが `data.mylist.name`、シリーズが `data.detail.title`。ユーザーの名前は `nvapi /v1/users/{ユーザー ID}` の `data.user.nickname`。
+- 一覧の名前は、マイリストが `data.mylist.name`、シリーズが `data.detail.title`。ユーザーの名前は `nvapi /v1/users/{ユーザー ID}` の `data.user.nickname`。非公開のユーザー（投稿動画の `owner.visibility` が `hidden`）は 404 `NOT_FOUND` で、投稿動画は取れる。
 
-- **確認**: 2026-12-03、Cookie なしの `curl` で、`/v2/mylists/2973737`・`/v2/series/153335`（72 件）・`/v3/users/29/videos`（2 件）・`/v1/users/2` の応答の形。`/v2/mylists/1`・`/v2/series/1` が 404 `NOT_FOUND`。
+- **確認**: 2026-12-03、Cookie なしの `curl` で、`/v2/mylists/2973737`・`/v2/series/153335`（72 件）・`/v3/users/29/videos`（2 件）・`/v1/users/2` の応答の形。`/v2/mylists/1`・`/v2/series/1`・`/v1/users/29` が 404 `NOT_FOUND`。
 - **コード**: `server/src/nico.ts`（未実装）。
 - **確かめ方**: `server_probe.py` で、シリーズ `153335` とユーザー `29` を登録して、動画の件数が `totalCount` と一致すること。
 - **壊れたとき**: Web UI の登録の欄に「取得に失敗しました (…)」が出て、未視聴に新しい動画が増えない。
