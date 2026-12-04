@@ -558,6 +558,8 @@ function createSubscriptions() {
     const key = keyOf(sub);
     const isSelected = selected.has(key);
     const name = displayName(sub);
+    // 名前（「登録の動画」へのリンク）。ユーザーの投稿動画は投稿者のアイコンの横に置く。
+    const nameLink = el("a", { class: "subname", href: `/subscriptions/${sub.type}/${sub.id}`, text: name });
     const row = el("div", { class: "subrow", dataset: { selected: String(isSelected) } }, [
       el("input", {
         class: "ck sub-check",
@@ -574,10 +576,10 @@ function createSubscriptions() {
       listThumb(sub) ?? el("span", { class: "listthumb blank", "aria-hidden": "true" }),
       el("div", { class: "subbody" }, [
         el("div", { class: "subtitlerow" }, [
-          el("span", { class: "ownerslot" }, [ownerChip(sub)]),
+          el("span", { class: "ownerslot" }, [ownerChip(sub), sub.type === "user" ? nameLink : null]),
           el("span", { class: "kindbadge", text: KIND_KINDBADGE[sub.type] }),
-          el("a", { class: "subname", href: `/subscriptions/${sub.type}/${sub.id}`, text: name }),
-          el("span", { class: "muted small" }, [
+          sub.type === "user" ? null : nameLink,
+          el("span", { class: "muted small subcount" }, [
             "未視聴 ",
             el("b", { class: "num strong", text: String(sub.unwatchedCount) }),
             ` / ${sub.videoCount}`,

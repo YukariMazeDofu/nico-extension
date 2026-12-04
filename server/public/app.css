@@ -871,11 +871,24 @@ main {
 .ownerslot {
   flex: none;
   display: flex;
+  align-items: center;
+  gap: 6px;
   width: 120px;
 }
 
 .ownerslot .owner {
   max-width: 100%;
+}
+
+.ownerslot .subname {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--fg-2);
+}
+
+.subcount {
+  margin-left: auto;
 }
 
 .subtitlerow .kindbadge {
