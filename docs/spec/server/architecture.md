@@ -28,7 +28,7 @@
 | `server/src/nico.ts` | [一覧の API](../niconico/lists.md#api) の呼び出しと、動画の形の変換 |
 | `server/src/account.ts` | 通信からアカウントを決める（常に `default`） |
 | `server/src/fetcher.ts` | 一覧の取得。取得の待ち行列（今すぐ取得を先にする）とリクエストの間隔 |
-| `server/src/scheduler.ts` | `SCHEDULER_TICK_SEC` ごとに `next_fetch_at` の来た一覧を待ち行列に入れる |
+| `server/src/scheduler.ts` | `SCHEDULER_TICK_SEC` ごとに `next_fetch_at` の来た一覧を待ち行列に入れ、古い履歴を消す（古い履歴を消すのは未実装） |
 | `server/src/transfer.ts` | 書き出し・取り込み・すべて消す |
 | `server/src/api.ts` | `/api` の通信 |
 | `server/src/webui.ts` | Web UI の HTML。上端のタブの未視聴の件数のバッジに今の件数を入れる |
@@ -43,7 +43,7 @@
 | 表 | 列 | 持ち主 |
 | --- | --- | --- |
 | `accounts` | `id`（主キー）・`created_at` | |
-| `settings` | `account_id`（主キー）・`default_interval_sec`・`stale_days` | アカウント |
+| `settings` | `account_id`（主キー）・`default_interval_sec`・`stale_days`・`views_max_count`・`views_max_days`（この 2 つは未実装） | アカウント |
 | `subscriptions` | `account_id`・`type`・`list_id`（主キーの組）・`include_existing`・`enabled`・`interval_sec`（`NULL` は既定）・`created_at`・`baseline_at`（最初の取得が終わった日時） | アカウント |
 | `watched` | `account_id`・`video_id`（主キーの組）・`at` | アカウント |
 | `views` | `account_id`・`video_id`・`at`（主キーの組）・`title`・`thumbnail_url`・`source` | アカウント |
@@ -60,6 +60,7 @@
 - 一覧の取得の結果は、一覧 1 つにつき 1 つのトランザクションで書く。
 - スキーマの版を `PRAGMA user_version` に持ち、起動時に足りない版の変更を順に当てる。
 - 版 2 は、`lists` の `thumbnail_url`・`owner_id`・`owner_name`・`owner_icon_url` と `views` の `thumbnail_url` を `ALTER TABLE` で足す（どれも `NULL` を許す）。
+- 版 3 は、`settings` の `views_max_count`（`DEFAULT 1000`）と `views_max_days`（`DEFAULT 7`）を `ALTER TABLE` で足す。`NULL` は無制限。（未実装）
 - `views.thumbnail_url` が `NULL` の履歴は、`videos.thumbnail_url` を返す。
 
 ## 環境変数
