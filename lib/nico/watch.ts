@@ -57,6 +57,8 @@ export interface WatchData {
   title: string;
   /** 動画の長さ（秒） */
   duration?: number;
+  /** サムネイル。`video.thumbnail` の `middle`、`null` なら `normal`、どちらもなければ `null` */
+  thumbnailUrl: string | null;
   info: VideoInfo;
   watchTrackId: string;
   nicosid: string;
@@ -81,6 +83,7 @@ interface WatchResponse {
     registeredAt: string;
     duration?: number | null;
     count: VideoInfo['count'];
+    thumbnail?: { middle?: string | null; normal?: string | null } | null;
     isLikedByViewer?: boolean | null;
   };
   tags: { items: { name: string; isLocked: boolean }[] };
@@ -154,6 +157,7 @@ function watchDataOf(videoId: string, r: WatchResponse): WatchData {
     videoId,
     title: r.video.title,
     duration: typeof r.video.duration === 'number' ? r.video.duration : undefined,
+    thumbnailUrl: r.video.thumbnail?.middle ?? r.video.thumbnail?.normal ?? null,
     info: videoInfoOf(r),
     watchTrackId: r.client.watchTrackId,
     nicosid: r.client.nicosid,

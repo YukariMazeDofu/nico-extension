@@ -157,7 +157,7 @@ export function createPlayer(
     video.defaultPlaybackRate = video.playbackRate = settings.playbackRate;
     ctx = await context;
     if (signal.aborted) return;
-    reportView(ctx.data.videoId, ctx.data.title);
+    reportView(ctx.data.videoId, ctx.data.title, ctx.data.thumbnailUrl);
     log.info(`watch data: ${ctx.data.videos.length} videos, ${ctx.data.audios.length} audios`);
     tracker = new WatchEventTracker(ctx.data);
     tracker.start();
