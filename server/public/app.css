@@ -831,7 +831,7 @@ main {
 .subops {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   flex-wrap: wrap;
   font-size: 13px;
 }
@@ -857,7 +857,38 @@ main {
 
 .subrow > .listthumb {
   align-self: flex-start;
+  width: 64px;
+  height: 36px;
   margin-top: 2px;
+}
+
+/* ユーザーの投稿動画の行の、一覧のサムネイルの幅の空き */
+.listthumb.blank {
+  background: none;
+}
+
+/* 投稿者・種類・名前の列を行どうしでそろえる */
+.ownerslot {
+  flex: none;
+  display: flex;
+  width: 120px;
+}
+
+.ownerslot .owner {
+  max-width: 100%;
+}
+
+.subtitlerow .kindbadge {
+  width: 76px;
+  padding: 0;
+  text-align: center;
+}
+
+.subactions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 /* 登録の動画 */
@@ -1378,6 +1409,15 @@ dialog:modal {
   .subrow {
     padding: 12px 16px;
     gap: 10px;
+  }
+
+  .subrow > .listthumb {
+    width: 48px;
+    height: 27px;
+  }
+
+  .ownerslot {
+    width: 96px;
   }
 
   /* 登録の動画：列を動画の行の形にまとめ、状態を行の右端に出す */

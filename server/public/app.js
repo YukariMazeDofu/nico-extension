@@ -571,10 +571,10 @@ function createSubscriptions() {
           updateBatchBar();
         },
       }),
-      listThumb(sub),
+      listThumb(sub) ?? el("span", { class: "listthumb blank", "aria-hidden": "true" }),
       el("div", { class: "subbody" }, [
         el("div", { class: "subtitlerow" }, [
-          ownerChip(sub),
+          el("span", { class: "ownerslot" }, [ownerChip(sub)]),
           el("span", { class: "kindbadge", text: KIND_KINDBADGE[sub.type] }),
           el("a", { class: "subname", href: `/subscriptions/${sub.type}/${sub.id}`, text: name }),
           el("span", { class: "muted small" }, [
@@ -623,7 +623,7 @@ function createSubscriptions() {
             "登録前の動画も出す",
           ]),
           intervalSelect(sub),
-          el("span", { class: "spacer" }),
+          el("div", { class: "subactions" }, [
           el(
             "button",
             {
@@ -651,6 +651,7 @@ function createSubscriptions() {
               render();
             },
           }),
+          ]),
         ]),
       ]),
     ]);
