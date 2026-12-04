@@ -14,6 +14,7 @@ import {
   isStaleDays,
   isView,
   parseExportData,
+  toView,
   VIDEO_ID,
 } from "./transfer.ts";
 import type { ListKey, ListType } from "./types.ts";
@@ -263,9 +264,8 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
     route(async (c) => {
       const body = await readBody(c);
       if (!Array.isArray(body)) throw new HttpError(400, "body が View[] でない");
-      const views = body;
-      if (!views.every(isView)) throw new HttpError(400, "View の形が違う");
-      db.addViews(account, views);
+      if (!body.every(isView)) throw new HttpError(400, "View の形が違う");
+      db.addViews(account, body.map(toView));
       return c.body(null, 204);
     }),
   );

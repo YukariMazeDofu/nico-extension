@@ -89,9 +89,30 @@ function loadOrder(key, fields, fallback) {
   };
 }
 
-// 並びの向きのボタン群を選ぶものにする。
-function applyDirButtons(root, dir) {
-  for (const button of root.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.dir === dir));
+// `data-<attr>` が `value` に等しいボタンだけを aria-pressed=true にする。
+function setPressed(root, attr, value) {
+  for (const button of root.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset[attr] === value));
+}
+
+// 並びの選択と昇順・降順のボタンを `order`（その場で読み書きし、`key` でブラウザに残す）に配線する。
+// 選択の初めの表示は `initialField`。変えたら `onChange` で描き直す。
+function wireOrder(key, select, dirRoot, order, initialField, onChange) {
+  select.addEventListener("change", () => {
+    order.field = select.value;
+    store.set(key, order);
+    onChange();
+  });
+  for (const button of dirRoot.querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      if (order.dir === button.dataset.dir) return;
+      order.dir = button.dataset.dir;
+      store.set(key, order);
+      setPressed(dirRoot, "dir", order.dir);
+      onChange();
+    });
+  }
+  select.value = initialField;
+  setPressed(dirRoot, "dir", order.dir);
 }
 
 async function api(path, options = {}) {
@@ -216,24 +237,16 @@ function sendView(link) {
   document.dispatchEvent(new CustomEvent("watched", { detail: { videoId: link.dataset.vid } }));
 }
 
-document.addEventListener("watched", (event) => {
-  for (const row of document.querySelectorAll(`.svrow[data-vid="${CSS.escape(event.detail.videoId)}"]`)) {
-    row.dataset.watched = "true";
-    row.querySelector(".statebtn")?.setAttribute("aria-pressed", "true");
-  }
-});
-
 /* 共通 */
 
 // 未視聴の件数のバッジ。サーバーが HTML に今の件数を入れて返す。件数が変わったときだけ書き換える。
 const badgeEl = document.getElementById("nav-count");
-let badgeCount = Number(badgeEl.textContent) || 0;
 
 function setBadge(total) {
-  if (total === badgeCount) return;
-  badgeCount = total;
+  const text = String(total);
+  if (badgeEl.textContent === text) return;
   badgeEl.hidden = total <= 0;
-  badgeEl.textContent = String(total);
+  badgeEl.textContent = text;
 }
 
 async function updateBadge() {
@@ -292,6 +305,7 @@ function createUnwatched() {
   const summaryEl = document.getElementById("unw-summary");
   const countEl = document.getElementById("m-unw-count");
   const orderSelect = document.getElementById("order-m");
+  const orderSeg = document.getElementById("order-seg");
   let groups = [];
   let order = store.get(ORDER_KEY, "new") === "old" ? "old" : "new";
   let collapsed = store.get(COLLAPSED_KEY, {});
@@ -299,9 +313,7 @@ function createUnwatched() {
   let last = "";
 
   function applyOrder() {
-    for (const button of document.querySelectorAll("#order-seg button")) {
-      button.setAttribute("aria-pressed", String(button.dataset.order === order));
-    }
+    setPressed(orderSeg, "order", order);
     orderSelect.value = order;
   }
 
@@ -449,7 +461,7 @@ function createUnwatched() {
     render();
   }
 
-  for (const button of document.querySelectorAll("#order-seg button")) {
+  for (const button of orderSeg.querySelectorAll("button")) {
     button.addEventListener("click", () => setOrder(button.dataset.order));
   }
   orderSelect.addEventListener("change", () => setOrder(orderSelect.value));
@@ -481,44 +493,39 @@ function createSubscriptions() {
 
   let subs = [];
   let settings = { defaultIntervalSec: 3600, staleDays: 180 };
-  let order = loadOrder(SUB_ORDER_KEY, SUB_ORDER_FIELDS, { field: "created", dir: "asc" });
+  const order = loadOrder(SUB_ORDER_KEY, SUB_ORDER_FIELDS, { field: "created", dir: "asc" });
   const selected = new Set();
   let last = "";
 
   const keyOf = (sub) => `${sub.type}:${sub.id}`;
 
-  // 登録順・投稿者順・名前順・新着順と昇順・降順で並べる。投稿者と新着の日時のない登録は向きによらず末尾、値の同じ登録は名前の昇順。
+  // 並びの項目ごとの値。値のない登録は null。
+  const SUB_VALUE = {
+    created: (sub) => sub.createdAt,
+    latest: (sub) => sub.latestItemAt,
+    owner: (sub) => (sub.owner === null ? null : sub.owner.name),
+    name: displayName,
+  };
+
+  // 項目の値と向きで並べる。値のない登録は向きによらず末尾、文字列は `localeCompare(…, 'ja')`、数は引き算、同値は名前の昇順。
   function sortSubs(list) {
     const { field, dir } = order;
-    const sign = dir === "asc" ? 1 : -1;
+    const value = SUB_VALUE[field];
     const byName = (a, b) => displayName(a).localeCompare(displayName(b), "ja");
-    const rank = (sub) => {
-      if (field === "owner") return sub.owner === null ? 1 : 0;
-      if (field === "latest") return sub.latestItemAt === null ? 1 : 0;
-      return 0;
-    };
+    const sign = dir === "asc" ? 1 : -1;
     return [...list].sort((a, b) => {
-      const ra = rank(a);
-      const rb = rank(b);
-      if (ra !== rb) return ra - rb;
-      if (ra === 1) return byName(a, b);
-      let cmp = 0;
-      if (field === "created") cmp = a.createdAt - b.createdAt;
-      else if (field === "latest") cmp = a.latestItemAt - b.latestItemAt;
-      else if (field === "owner") cmp = a.owner.name.localeCompare(b.owner.name, "ja");
-      else if (field === "name") cmp = byName(a, b);
+      const va = value(a);
+      const vb = value(b);
+      if (va === null || vb === null) return va === vb ? byName(a, b) : va === null ? 1 : -1;
+      const cmp = typeof va === "number" ? va - vb : va.localeCompare(vb, "ja");
       return cmp !== 0 ? sign * cmp : byName(a, b);
     });
   }
 
   function shownSubs() {
-    const list = staleOnly.checked
-      ? subs.filter((sub) => {
-          const cutoff = Date.now() - settings.staleDays * 86400000;
-          return sub.latestItemAt !== null && sub.latestItemAt < cutoff;
-        })
-      : subs;
-    return sortSubs(list);
+    if (!staleOnly.checked) return sortSubs(subs);
+    const cutoff = Date.now() - settings.staleDays * 86400000;
+    return sortSubs(subs.filter((sub) => sub.latestItemAt !== null && sub.latestItemAt < cutoff));
   }
 
   function intervalSelect(sub) {
@@ -707,28 +714,7 @@ function createSubscriptions() {
 
   staleOnly.addEventListener("change", render);
 
-  function applySubOrder() {
-    sortSelect.value = order.field;
-    applyDirButtons(dirEl, order.dir);
-  }
-
-  sortSelect.addEventListener("change", () => {
-    order = { field: sortSelect.value, dir: order.dir };
-    store.set(SUB_ORDER_KEY, order);
-    render();
-  });
-
-  for (const button of dirEl.querySelectorAll("button")) {
-    button.addEventListener("click", () => {
-      if (order.dir === button.dataset.dir) return;
-      order = { field: order.field, dir: button.dataset.dir };
-      store.set(SUB_ORDER_KEY, order);
-      applySubOrder();
-      render();
-    });
-  }
-
-  applySubOrder();
+  wireOrder(SUB_ORDER_KEY, sortSelect, dirEl, order, order.field, render);
 
   selectAll.addEventListener("change", () => {
     const shown = shownSubs();
@@ -800,71 +786,78 @@ function createSubscriptionVideos(type, id) {
   const bodyEl = document.getElementById("sv-body");
   const missingEl = document.getElementById("sv-missing");
   const tableEl = document.getElementById("sv-table");
+  // テーブルと上端に並ぶ操作。404 と成功の両方で hidden を一括で書く。
+  const panelEls = [tableEl, countEl, filterEl, selectWrap, sortWrap, dirEl];
 
   let sub = null;
   let videos = [];
   let filter = "all";
-  let order = loadOrder(SV_ORDER_KEY, SV_ORDER_FIELDS, { field: "list", dir: "asc" });
+  const order = loadOrder(SV_ORDER_KEY, SV_ORDER_FIELDS, { field: "list", dir: "asc" });
   const selected = new Set();
   let last = "";
-
-  function updateCount() {
-    countEl.replaceChildren("未視聴 ", el("b", { class: "num strong", text: String(sub.unwatchedCount) }), ` / 全 ${sub.videoCount}`);
-  }
 
   // 「登録前の動画も出す」がオフで出さない既存の動画。
   const isExcluded = (video) => video.existing && !sub.includeExisting;
 
-  // 今の並びの動画。値の同じ動画は一覧の順。「入れた日時」はマイリストでない登録は一覧の順に戻す。
-  function orderedVideos() {
-    const field = type === "mylist" ? order.field : order.field === "added" ? "list" : order.field;
-    const sign = order.dir === "asc" ? 1 : -1;
-    return videos
-      .map((video, index) => ({ video, index }))
-      .sort((a, b) => {
-        if (field === "list") return sign * (a.index - b.index);
-        const cmp =
-          field === "posted" ? a.video.registeredAt - b.video.registeredAt : (a.video.addedAt ?? 0) - (b.video.addedAt ?? 0);
-        return cmp !== 0 ? sign * cmp : a.index - b.index;
-      })
-      .map((entry) => entry.video);
+  // 「入れた日時」はマイリストだけ。ほかの登録は一覧の順に読み替える。
+  const orderField = () => (type === "mylist" || order.field !== "added" ? order.field : "list");
+
+  // 未視聴の件数は動画から導く。「対象外」の動画は数えない。
+  const unwatchedTotal = () => videos.filter((video) => !video.watched && !isExcluded(video)).length;
+
+  function updateCount() {
+    countEl.replaceChildren("未視聴 ", el("b", { class: "num strong", text: String(unwatchedTotal()) }), ` / 全 ${sub.videoCount}`);
   }
 
-  // 絞り込みで表示する行。「未視聴」は対象でまだ視聴していない動画。
-  function visibleVideos() {
-    const ordered = orderedVideos();
-    if (filter === "unwatched") return ordered.filter((video) => !video.watched && !isExcluded(video));
-    if (filter === "watched") return ordered.filter((video) => video.watched);
+  // 今の並びの動画。sort は安定なので、値の同じ動画は一覧の順のまま。
+  function orderedVideos() {
+    const field = orderField();
+    const ordered = [...videos];
+    if (field === "list") return order.dir === "desc" ? ordered.reverse() : ordered;
+    const sign = order.dir === "asc" ? 1 : -1;
+    const value = field === "posted" ? (video) => video.registeredAt : (video) => video.addedAt ?? 0;
+    ordered.sort((a, b) => sign * (value(a) - value(b)));
     return ordered;
   }
 
-  // 今の並びの先頭からその行までの視聴済みでない動画。絞り込みで隠れた行と「対象外」を含む。
-  function upToTargets(index) {
-    return orderedVideos().slice(0, index + 1).filter((video) => !video.watched);
+  // 絞り込みで表示する動画と、今の並びでの行の添字。「未視聴」は対象でまだ視聴していない動画。
+  function shownVideos(ordered) {
+    const keep =
+      filter === "unwatched"
+        ? (video) => !video.watched && !isExcluded(video)
+        : filter === "watched"
+          ? (video) => video.watched
+          : () => true;
+    const shown = [];
+    ordered.forEach((video, index) => {
+      if (keep(video)) shown.push({ video, index });
+    });
+    return shown;
   }
 
-  // 対象をまとめて視聴済みにする。履歴は送らない。
-  async function markWatched(targets) {
-    await jsend("POST", "/api/watched", { videoIds: targets.map((video) => video.id) });
-    applyWatched(targets, true);
+  // 今の並びの先頭からその行までの視聴済みでない動画。絞り込みで隠れた行と「対象外」を含む。
+  function upToTargets(ordered, index) {
+    return ordered.slice(0, index + 1).filter((video) => !video.watched);
   }
 
   async function markUpTo(index) {
-    const targets = upToTargets(index);
+    const targets = upToTargets(orderedVideos(), index);
     const ok = await confirmDialog("視聴済みにします？", `${targets.length} 本を視聴済みにします`, "視聴済みにする");
     if (!ok) return;
-    await markWatched(targets);
+    await sendWatched(targets, true);
   }
 
-  // 視聴済みのまとめての付け外しをローカルに反映する。「対象外」の動画は未視聴の件数を変えない。
+  // 視聴済みの付け外しをローカルに反映して描き直す。
   function applyWatched(targets, watched) {
-    for (const video of targets) {
-      if (video.watched === watched) continue;
-      video.watched = watched;
-      if (!isExcluded(video)) sub.unwatchedCount = Math.max(0, sub.unwatchedCount + (watched ? -1 : 1));
-    }
+    for (const video of targets) video.watched = watched;
     render();
     updateBadge();
+  }
+
+  // 視聴済みのまとめての付け外しを送り、ローカルに反映する。履歴は送らない。
+  async function sendWatched(targets, watched) {
+    await jsend(watched ? "POST" : "DELETE", "/api/watched", { videoIds: targets.map((video) => video.id) });
+    applyWatched(targets, watched);
   }
 
   // 選んだ動画をまとめて付け外しする。確認は出さず、履歴は送らない。
@@ -875,21 +868,11 @@ function createSubscriptionVideos(type, id) {
       render();
       return;
     }
-    if (watched) {
-      await markWatched(targets);
-    } else {
-      await jsend("DELETE", "/api/watched", { videoIds: targets.map((video) => video.id) });
-      applyWatched(targets, false);
-    }
+    await sendWatched(targets, watched);
   }
 
   async function toggleWatched(video) {
-    const watched = !video.watched;
-    await api(`/api/watched/${video.id}`, { method: watched ? "PUT" : "DELETE" });
-    video.watched = watched;
-    if (!isExcluded(video)) sub.unwatchedCount = Math.max(0, sub.unwatchedCount + (watched ? -1 : 1));
-    render();
-    updateBadge();
+    await sendWatched([video], !video.watched);
   }
 
   function rowEl(video, index) {
@@ -905,7 +888,7 @@ function createSubscriptionVideos(type, id) {
           onchange: (event) => {
             if (event.target.checked) selected.add(video.id);
             else selected.delete(video.id);
-            updateBatchBar();
+            updateBatchBar(shownVideos(orderedVideos()));
           },
         }),
       ]),
@@ -945,19 +928,17 @@ function createSubscriptionVideos(type, id) {
 
   function render() {
     updateCount();
-    const positions = new Map(orderedVideos().map((video, index) => [video.id, index]));
-    bodyEl.replaceChildren(...visibleVideos().map((video) => rowEl(video, positions.get(video.id))));
-    updateBatchBar();
+    const shown = shownVideos(orderedVideos());
+    bodyEl.replaceChildren(...shown.map((entry) => rowEl(entry.video, entry.index)));
+    updateBatchBar(shown);
   }
 
-  // 一括操作のバーと「すべて選ぶ」の状態を書き換える。
-  function updateBatchBar() {
+  // 一括操作のバーと「すべて選ぶ」の状態を書き換える。バーは 0 件で隠れる。
+  function updateBatchBar(shown) {
     const count = videos.filter((video) => selected.has(video.id)).length;
     batchBar.hidden = count === 0;
-    batchBar.dataset.selected = String(count > 0);
     selCount.textContent = `${count} 件を選択中`;
-    const visible = visibleVideos();
-    selectAll.checked = visible.length > 0 && visible.every((video) => selected.has(video.id));
+    selectAll.checked = shown.length > 0 && shown.every((entry) => selected.has(entry.video.id));
   }
 
   async function load() {
@@ -967,12 +948,7 @@ function createSubscriptionVideos(type, id) {
     } catch (error) {
       if (error.status === 404) {
         missingEl.hidden = false;
-        tableEl.hidden = true;
-        countEl.hidden = true;
-        filterEl.hidden = true;
-        selectWrap.hidden = true;
-        sortWrap.hidden = true;
-        dirEl.hidden = true;
+        for (const element of panelEls) element.hidden = true;
         batchBar.hidden = true;
       }
       return;
@@ -984,12 +960,7 @@ function createSubscriptionVideos(type, id) {
     sub = nextSub;
     videos = nextVideos;
     missingEl.hidden = true;
-    tableEl.hidden = false;
-    countEl.hidden = false;
-    filterEl.hidden = false;
-    selectWrap.hidden = false;
-    sortWrap.hidden = false;
-    dirEl.hidden = false;
+    for (const element of panelEls) element.hidden = false;
     kindEl.textContent = KIND_KINDBADGE[type];
     const name = displayName(sub);
     nameEl.textContent = name;
@@ -1001,12 +972,11 @@ function createSubscriptionVideos(type, id) {
     updateBadge();
   }
 
-  // 動画のリンクを開いて履歴を送ったら、その行を視聴済みとして扱い、未視聴の件数を直す。
+  // 動画のリンクを開いて履歴を送ったら、その行を視聴済みとして扱い、描き直す。
   document.addEventListener("watched", (event) => {
     const video = videos.find((v) => v.id === event.detail.videoId);
     if (video !== undefined && !video.watched) {
       video.watched = true;
-      if (!isExcluded(video)) sub.unwatchedCount = Math.max(0, sub.unwatchedCount - 1);
       render();
     }
   });
@@ -1015,44 +985,28 @@ function createSubscriptionVideos(type, id) {
     button.addEventListener("click", () => {
       if (filter === button.dataset.state) return;
       filter = button.dataset.state;
-      for (const b of filterEl.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === button));
+      setPressed(filterEl, "state", filter);
       selected.clear();
       render();
     });
   }
 
   selectAll.addEventListener("change", () => {
-    for (const video of visibleVideos()) {
+    const shown = shownVideos(orderedVideos());
+    for (const { video } of shown) {
       if (selectAll.checked) selected.add(video.id);
       else selected.delete(video.id);
     }
     for (const row of bodyEl.children) row.querySelector(".sv-check").checked = selected.has(row.dataset.vid);
-    updateBatchBar();
+    updateBatchBar(shown);
   });
-
-  sortSelect.addEventListener("change", () => {
-    order = { field: sortSelect.value, dir: order.dir };
-    store.set(SV_ORDER_KEY, order);
-    render();
-  });
-
-  for (const button of dirEl.querySelectorAll("button")) {
-    button.addEventListener("click", () => {
-      if (order.dir === button.dataset.dir) return;
-      order = { field: order.field, dir: button.dataset.dir };
-      store.set(SV_ORDER_KEY, order);
-      applyDirButtons(dirEl, order.dir);
-      render();
-    });
-  }
 
   batchWatchBtn.addEventListener("click", () => batch(true));
   batchUnwatchBtn.addEventListener("click", () => batch(false));
 
   // 残りの並びを選択に出す。「入れた日時」はマイリストだけ。
   sortSelect.querySelector('option[value="added"]').hidden = type !== "mylist";
-  sortSelect.value = type === "mylist" ? order.field : order.field === "added" ? "list" : order.field;
-  applyDirButtons(dirEl, order.dir);
+  wireOrder(SV_ORDER_KEY, sortSelect, dirEl, order, orderField(), render);
 
   load();
   return load;
@@ -1080,13 +1034,12 @@ function createHistory() {
           el(
             "ul",
             {},
-            items.map((view) =>
-              el("li", { class: "histrow", dataset: { vid: view.videoId } }, [
-                view.thumbnailUrl
-                  ? videoThumb({ id: view.videoId, title: view.title, thumbnailUrl: view.thumbnailUrl }, "thumb-sm")
-                  : el("span", { class: "thumb-sm", "aria-hidden": "true" }),
+            items.map((view) => {
+              const video = { id: view.videoId, title: view.title, thumbnailUrl: view.thumbnailUrl };
+              return el("li", { class: "histrow", dataset: { vid: view.videoId } }, [
+                videoThumb(video, "thumb-sm"),
                 el("div", { class: "histbody" }, [
-                  videoLink({ id: view.videoId, title: view.title, thumbnailUrl: view.thumbnailUrl }, "vtitle", { text: view.title }),
+                  videoLink(video, "vtitle", { text: view.title }),
                   el("div", { class: "histmeta" }, [
                     el("span", { class: "num", text: fmtClock(view.at) }),
                     el("span", { class: view.source === "extension" ? "chip chip-ext" : "chip", text: view.source === "extension" ? "拡張" : "Web UI" }),
@@ -1102,8 +1055,8 @@ function createHistory() {
                     button.disabled = true;
                   },
                 }),
-              ]),
-            ),
+              ]);
+            }),
           ),
         ]),
       ),

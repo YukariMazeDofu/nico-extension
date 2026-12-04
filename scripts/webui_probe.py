@@ -74,6 +74,14 @@ def subs_of(api: Api) -> dict:
     return {(s["type"], s["id"]): s for s in subs}
 
 
+def video_ids(api: Api, key: str, state: str) -> set[str]:
+    """`key`（`種類:ID`）の一覧の動画を `state` で絞った動画 ID の集合。"""
+    type_, list_id = key.split(":")
+    status, videos = api.json("GET", f"/api/subscriptions/{type_}/{list_id}/videos?state={state}")
+    assert status == 200
+    return {v["id"] for v in videos}
+
+
 async def count_zero(page, selector: str) -> bool:
     return await page.locator(selector).count() == 0
 
@@ -385,7 +393,7 @@ async def probe_subscription_videos(page, api: Api, base: str) -> None:
 
     async def becomes_unwatched():
         text = await page.locator(f'.svrow[data-vid="{first}"] .statebtn').text_content()
-        ids = {v["id"] for v in api.json("GET", "/api/subscriptions/series/153335/videos?state=unwatched")[1]}
+        ids = video_ids(api, SERIES, "unwatched")
         return (text == "未視聴" and first in ids) or None
 
     await page.locator(f'.svrow[data-vid="{first}"] .statebtn').click()
@@ -394,7 +402,7 @@ async def probe_subscription_videos(page, api: Api, base: str) -> None:
 
     async def back_watched():
         pressed = await page.locator(f'.svrow[data-vid="{first}"] .statebtn[aria-pressed="true"]').count()
-        ids = {v["id"] for v in api.json("GET", "/api/subscriptions/series/153335/videos?state=watched")[1]}
+        ids = video_ids(api, SERIES, "watched")
         return (pressed == 1 and first in ids) or None
 
     await page.locator(f'.svrow[data-vid="{first}"] .statebtn').click()
@@ -426,14 +434,14 @@ async def probe_subscription_videos(page, api: Api, base: str) -> None:
     upto_msg = await page.locator("#confirm-msg").text_content()
     await page.locator('#confirm [value="cancel"]').click()
     await awith(eq_count(page, "#confirm[open]", 0))
-    kept_ids = {v["id"] for v in api.json("GET", "/api/subscriptions/series/153335/videos?state=unwatched")[1]}
+    kept_ids = video_ids(api, SERIES, "unwatched")
     await page.locator(f'.svrow[data-vid="{top3[2]}"] .uptobtn').click()
     await page.wait_for_selector("#confirm[open]")
     upto_before = subs_of(api)[("series", "153335")]["unwatchedCount"]
     await page.locator("#confirm-ok").click()
 
     async def upto_done():
-        watched_ids = {v["id"] for v in api.json("GET", "/api/subscriptions/series/153335/videos?state=watched")[1]}
+        watched_ids = video_ids(api, SERIES, "watched")
         count = subs_of(api)[("series", "153335")]["unwatchedCount"]
         pressed = await page.locator(f'.svrow[data-vid="{top3[2]}"] .statebtn[aria-pressed="true"]').count()
         upto_gone = await page.locator(f'.svrow[data-vid="{top3[2]}"] .uptobtn').count()
@@ -454,7 +462,7 @@ async def probe_subscription_videos(page, api: Api, base: str) -> None:
     await page.click("#sv-batch-unwatched")
 
     async def reverted():
-        unwatched_ids = {v["id"] for v in api.json("GET", "/api/subscriptions/series/153335/videos?state=unwatched")[1]}
+        unwatched_ids = video_ids(api, SERIES, "unwatched")
         bar_hidden = not await page.locator("#sv-batchbar").is_visible()
         return {top3[0], top3[1]} <= unwatched_ids and bar_hidden or None
 
@@ -470,7 +478,7 @@ async def probe_subscription_videos(page, api: Api, base: str) -> None:
     await page.click("#sv-batch-watched")
 
     async def all_watched():
-        watched_ids = {v["id"] for v in api.json("GET", "/api/subscriptions/series/153335/videos?state=watched")[1]}
+        watched_ids = video_ids(api, SERIES, "watched")
         cleared = await page.evaluate("() => [...document.querySelectorAll('#sv-body .sv-check')].every(c => !c.checked)")
         return {v["id"] for v in videos} <= watched_ids and cleared or None
 
@@ -574,6 +582,15 @@ async def probe_settings(page, api: Api, base: str, tmpdir: str) -> None:
     )
 
 
+async def nav_positions_ok(page, base: str, top: bool) -> bool:
+    """各画面へ移ったときにタブが `top` なら上端・そうでなければ下端に出るか。"""
+    ok = True
+    for path in PAGE_PATHS:
+        await page.goto(f"{base}{path}")
+        ok = ok and (await page.locator(".topnav").is_visible()) is top and (await page.locator(".bottomnav").is_visible()) is not top
+    return ok
+
+
 async def probe_layout(browser, api: Api, base: str) -> None:
     # --- 各画面の HTML のバッジに今の件数が入っている ---
     total = sum(s["unwatchedCount"] for s in subs_of(api).values())
@@ -605,10 +622,7 @@ async def probe_layout(browser, api: Api, base: str) -> None:
         and len(manifest.get("icons", [])) >= 2,
         f"({manifest_href})",
     )
-    nav_ok_pc = True
-    for path in PAGE_PATHS:
-        await page.goto(f"{base}{path}")
-        nav_ok_pc = nav_ok_pc and await page.locator(".topnav").is_visible() and not await page.locator(".bottomnav").is_visible()
+    nav_ok_pc = await nav_positions_ok(page, base, True)
     await ctx.close()
 
     ctx = await browser.new_context(viewport={"width": 400, "height": 800}, locale="ja-JP", color_scheme="light")
@@ -625,10 +639,7 @@ async def probe_layout(browser, api: Api, base: str) -> None:
         top_hidden and bottom_visible and card is not None and card["width"] > 320 and row is not None and row["width"] > 300 and select_visible,
         f"(card {card and round(card['width'])}, row {row and round(row['width'])})",
     )
-    nav_ok_m = True
-    for path in PAGE_PATHS:
-        await page.goto(f"{base}{path}")
-        nav_ok_m = nav_ok_m and await page.locator(".bottomnav").is_visible() and not await page.locator(".topnav").is_visible()
+    nav_ok_m = await nav_positions_ok(page, base, False)
     await ctx.close()
     check("各画面へ切り替えたときにタブの位置が変わらない（1280px は上端・400px は下端）", nav_ok_pc and nav_ok_m)
 

@@ -214,7 +214,7 @@ function subscriptionVideosPage(): PageOptions {
       </div>
       <label class="cklabel" id="sv-selectwrap"><input class="ck" type="checkbox" id="sv-select" /> すべて選ぶ</label>
     </div>
-    <div class="batchbar" id="sv-batchbar" data-selected="false" hidden>
+    <div class="batchbar" id="sv-batchbar" data-selected="true" hidden>
       <span id="sv-sel-count" class="strong"></span>
       <span class="spacer"></span>
       <button type="button" class="btn-outline" id="sv-batch-watched">視聴済みにする</button>
@@ -306,8 +306,7 @@ export function createWebui(db: Db): Hono {
   const account = accountId();
   const page = (c: Context, options: PageOptions) => {
     c.header("Cache-Control", "no-cache");
-    const unwatchedCount = db.subscriptions(account).reduce((sum, sub) => sum + sub.unwatchedCount, 0);
-    return c.html(layout(options, unwatchedCount));
+    return c.html(layout(options, db.unwatchedTotal(account)));
   };
 
   webui.get("/", (c) => page(c, unwatchedPage()));

@@ -206,6 +206,7 @@ export class Db {
   private readonly subExists: StatementSync;
   private readonly subGet: StatementSync;
   private readonly subAll: StatementSync;
+  private readonly unwatchedTotalSelect: StatementSync;
   private readonly subSetInclude: StatementSync;
   private readonly subSetEnabled: StatementSync;
   private readonly subSetInterval: StatementSync;
@@ -273,6 +274,12 @@ export class Db {
     this.subForList = p("SELECT 1 AS ok FROM subscriptions WHERE type = ? AND list_id = ? LIMIT 1");
     this.subGet = p(`${SUB_SELECT} WHERE s.account_id = ? AND s.type = ? AND s.list_id = ?`);
     this.subAll = p(`${SUB_SELECT} WHERE s.account_id = ? ORDER BY s.created_at`);
+    this.unwatchedTotalSelect = p(
+      `SELECT COALESCE(SUM((SELECT COUNT(*) FROM list_items li
+         WHERE li.type = s.type AND li.list_id = s.list_id
+           AND ${unwatchedCondition("s.baseline_at", "s.include_existing", "s.account_id")})), 0) AS total
+       FROM subscriptions s WHERE s.account_id = ?`,
+    );
     this.subSetInclude = p("UPDATE subscriptions SET include_existing = ? WHERE account_id = ? AND type = ? AND list_id = ?");
     this.subSetEnabled = p("UPDATE subscriptions SET enabled = ? WHERE account_id = ? AND type = ? AND list_id = ?");
     this.subSetInterval = p("UPDATE subscriptions SET interval_sec = ? WHERE account_id = ? AND type = ? AND list_id = ?");
@@ -409,7 +416,7 @@ export class Db {
         videoCount: Number(row.video_count),
         thumbnailUrl: strOrNull(row.thumbnail_url),
         owner:
-          row.owner_id === null || row.owner_id === undefined
+          strOrNull(row.owner_id) === null
             ? null
             : { id: String(row.owner_id), name: String(row.owner_name), iconUrl: strOrNull(row.owner_icon_url) },
       },
@@ -424,6 +431,11 @@ export class Db {
 
   subscriptions(account: string): Subscription[] {
     return (this.subAll.all(account) as Row[]).map((row) => this.subFrom(row).subscription);
+  }
+
+  // 登録ごとの未視聴の件数の合計。
+  unwatchedTotal(account: string): number {
+    return Number((this.unwatchedTotalSelect.get(account) as Row).total);
   }
 
   hasSubscription(account: string, type: ListType, id: string): boolean {
@@ -507,24 +519,25 @@ export class Db {
     for (const row of this.listAll.all() as Row[]) this.recomputeNextFetch(String(row.type) as ListType, String(row.id));
   }
 
-  private upsertList(
-    type: ListType,
-    id: string,
-    name: string,
-    thumbnailUrl: string | null,
-    owner: ListOwner | null,
-    now: number,
-    latestItemAt: number | null,
-  ): void {
+  private upsertList(list: {
+    type: ListType;
+    id: string;
+    name: string;
+    thumbnailUrl: string | null;
+    owner: ListOwner | null;
+    now: number;
+    latestItemAt: number | null;
+  }): void {
+    const { type, id, name, thumbnailUrl, owner, now, latestItemAt } = list;
     this.listUpsertFetch.run(type, id, name, thumbnailUrl, owner?.id ?? null, owner?.name ?? null, owner?.iconUrl ?? null, now, latestItemAt);
   }
 
   applyFullFetch(result: FullFetchResult): void {
-    const { type, id, name, thumbnailUrl, owner, now, latestItemAt, videos, items } = result;
+    const { type, id, now, videos, items } = result;
     this.tx(() => {
       // どのアカウントの登録もない一覧には何も書かない。
       if (this.subForList.get(type, id) === undefined) return;
-      this.upsertList(type, id, name, thumbnailUrl, owner, now, latestItemAt);
+      this.upsertList(result);
       const firstSeen = new Map<string, number>();
       for (const row of this.itemFirstSeen.all(type, id) as Row[]) firstSeen.set(String(row.video_id), Number(row.first_seen_at));
       for (const v of videos) this.videoUpsert.run(v.id, v.title, v.duration, v.registeredAt, v.thumbnailUrl, now);
@@ -562,7 +575,7 @@ export class Db {
         latestItemAt = rows.length === 0 ? null : rows[0].registeredAt;
       }
       // 一覧の行は list_items（外部キー）より先に作る。
-      this.upsertList("user", id, owner.name, null, owner, now, latestItemAt);
+      this.upsertList({ type: "user", id, name: owner.name, thumbnailUrl: null, owner, now, latestItemAt });
       for (const videoId of newVideoIds) this.itemIns.run("user", id, videoId, 0, null, now);
       if (rows !== null) rows.forEach((row, i) => this.itemSetPos.run(i, "user", id, row.videoId));
       this.baselineSet.run(now, "user", id);
@@ -664,7 +677,7 @@ export class Db {
   addViews(account: string, views: View[]): void {
     this.tx(() => {
       for (const view of views) {
-        this.viewIns.run(account, view.videoId, view.at, view.title, view.thumbnailUrl ?? null, view.source);
+        this.viewIns.run(account, view.videoId, view.at, view.title, view.thumbnailUrl, view.source);
         this.watchedIns.run(account, view.videoId, view.at);
       }
     });
@@ -718,7 +731,7 @@ export class Db {
         this.watchedIns.run(account, w.videoId, w.at);
       }
       for (const v of data.views) {
-        const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.thumbnailUrl ?? null, v.source);
+        const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.thumbnailUrl, v.source);
         if (Number(run.changes) > 0) result.views += 1;
       }
       this.recomputeAllNextFetch();

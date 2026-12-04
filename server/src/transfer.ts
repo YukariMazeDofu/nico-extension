@@ -1,5 +1,5 @@
 // 通信で受け取る値の検査と、ファイルの形・共有する値の定義。
-import type { ExportData, ListKey, View } from "./types.ts";
+import type { ExportData, ListKey, View, ViewSource } from "./types.ts";
 
 export const LIST_TYPES: readonly string[] = ["mylist", "series", "user"];
 export const INTERVALS: readonly number[] = [3600, 10800, 21600, 43200, 86400, 604800];
@@ -42,8 +42,17 @@ export function isListKey(value: unknown): value is ListKey {
   );
 }
 
-// 履歴 1 件。`thumbnailUrl` は省ける。
-export function isView(value: unknown): value is View {
+// 通信で受け取る履歴 1 件。`thumbnailUrl` は省ける。
+interface ViewInput {
+  videoId: string;
+  title: string;
+  thumbnailUrl?: string | null;
+  at: number;
+  source: ViewSource;
+}
+
+// 履歴 1 件の形。`thumbnailUrl` は省ける。
+export function isView(value: unknown): value is ViewInput {
   return (
     isRecord(value) &&
     typeof value.videoId === "string" &&
@@ -53,6 +62,17 @@ export function isView(value: unknown): value is View {
     isInteger(value.at) &&
     (value.source === "extension" || value.source === "webui")
   );
+}
+
+// 受け取った履歴 1 件を `View` にする。サムネイルの URL の欠けは null。
+export function toView(value: ViewInput): View {
+  return {
+    videoId: value.videoId,
+    title: value.title,
+    thumbnailUrl: value.thumbnailUrl ?? null,
+    at: value.at,
+    source: value.source,
+  };
 }
 
 // 設定の取得の間隔の既定。
@@ -97,9 +117,11 @@ export function parseExportData(raw: unknown, minIntervalSec: number): ParseResu
   }
 
   if (!Array.isArray(raw.views)) return fail("views が配列でない");
+  const views: View[] = [];
   for (const item of raw.views) {
     if (!isView(item)) return fail("views の項目の形が違う");
+    views.push(toView(item));
   }
 
-  return { ok: true, data: raw as unknown as ExportData };
+  return { ok: true, data: { ...(raw as unknown as ExportData), views } };
 }

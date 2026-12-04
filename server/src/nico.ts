@@ -33,6 +33,13 @@ function asRecord(value: unknown): Json {
 
 const stringOrNull = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
+// ユーザーの object（シリーズの owner.user と `/v1/users` の user）から投稿者。ニックネームがなければ ID。
+const ownerOfUser = (id: string, user: Json): ListOwner => ({
+  id,
+  name: stringOrNull(user.nickname) ?? id,
+  iconUrl: stringOrNull(asRecord(user.icons).small),
+});
+
 async function request(path: string): Promise<Json> {
   const wait = lastRequestAt + requestGapMs - Date.now();
   if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -126,11 +133,7 @@ export async function fetchSeries(id: string): Promise<FetchedList> {
     thumbnailUrl = stringOrNull(detail.thumbnailUrl);
     // 投稿者はユーザーのシリーズだけが持つ。
     const rawOwner = asRecord(detail.owner);
-    const user = asRecord(rawOwner.user);
-    owner =
-      rawOwner.type === "user" && typeof rawOwner.id === "string"
-        ? { id: rawOwner.id, name: stringOrNull(user.nickname) ?? rawOwner.id, iconUrl: stringOrNull(asRecord(user.icons).small) }
-        : null;
+    owner = rawOwner.type === "user" && typeof rawOwner.id === "string" ? ownerOfUser(rawOwner.id, asRecord(rawOwner.user)) : null;
     if (typeof data.totalCount === "number") total = data.totalCount;
     const rawItems = Array.isArray(data.items) ? data.items : [];
     for (const item of rawItems) items.push({ video: toVideo(asRecord(item).video), addedAt: null });
@@ -157,5 +160,5 @@ export async function fetchUserVideosPage(id: string, page: number): Promise<Use
 export async function fetchUser(id: string): Promise<ListOwner> {
   const user = asRecord((await request(`/v1/users/${id}`)).user);
   if (typeof user.nickname !== "string") throw new NicoError(0, "BAD_RESPONSE");
-  return { id, name: user.nickname, iconUrl: stringOrNull(asRecord(user.icons).small) };
+  return ownerOfUser(id, user);
 }
