@@ -222,12 +222,6 @@ main {
   display: none;
 }
 
-/* 720px 以下で出したり消したりする部品 */
-
-.only-m {
-  display: none;
-}
-
 /* 共通の部品 */
 
 .toolbar {
@@ -592,23 +586,6 @@ main {
   gap: 4px;
 }
 
-.btn-mark {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  cursor: pointer;
-}
-
-.btn-mark:hover {
-  background: var(--fill);
-}
-
 .morebtn {
   display: block;
   width: 100%;
@@ -679,14 +656,12 @@ main {
   height: 36px;
 }
 
-.gtoggle .owner {
-  flex: none;
-  max-width: 12em;
+.gcount {
+  margin-left: auto;
 }
 
-.group > header .link {
-  flex: none;
-  white-space: nowrap;
+.group .icon-btn {
+  border-radius: 22px;
 }
 
 .chev {
@@ -880,7 +855,7 @@ main {
   max-width: 100%;
 }
 
-.ownerslot .subname {
+.ownerslot :is(.subname, .gname) {
   flex: 1 1 auto;
   font-size: 13px;
   font-weight: 400;
@@ -889,6 +864,21 @@ main {
 
 .subcount {
   margin-left: auto;
+}
+
+/* アイコンだけのボタン・リンクの名前。ボタン・リンクの上に、右端をそろえて出す */
+.tip {
+  inset: auto;
+  margin: 4px 0;
+  position-area: block-start span-inline-start;
+  position-try-fallbacks: flip-block;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--fg);
+  color: var(--surface);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .subtitlerow .kindbadge {
@@ -1324,14 +1314,6 @@ dialog:modal {
     font-weight: 700;
   }
 
-  .only-m {
-    display: flex;
-  }
-
-  .only-pc {
-    display: none !important;
-  }
-
   /* 未視聴 */
 
   .kinds {
@@ -1375,12 +1357,27 @@ dialog:modal {
     height: 27px;
   }
 
-  .gtoggle .owner {
-    max-width: 6em;
-  }
-
   .gname {
     font-size: 14px;
+  }
+
+  /* 未視聴のグループの見出し：投稿者はアイコンだけにし、ユーザーの投稿動画の名前も名前の列に出す */
+  .gtoggle .ownerslot {
+    display: contents;
+  }
+
+  .gtoggle .ownername {
+    display: none;
+  }
+
+  .gtoggle .owner {
+    flex: none;
+  }
+
+  .gtoggle .ownerslot .gname {
+    font-size: 14px;
+    font-weight: 700;
+    color: inherit;
   }
 
   .vrow {
@@ -1413,11 +1410,6 @@ dialog:modal {
 
   .vdate {
     font: 12px var(--num);
-  }
-
-  .vrow .icon-btn {
-    align-self: center;
-    border-radius: 22px;
   }
 
   /* 登録 */

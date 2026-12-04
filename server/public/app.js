@@ -25,7 +25,6 @@ const GROUP_LIMIT = 10;
 const ICONS = {
   chev: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>',
   list: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg>',
-  check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>',
   checkSmall: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>',
   checkCircle: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8 12.5l2.8 2.8L16.5 9.5"></path></svg>',
   checkDouble: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.5l4.5 4.5L15 8.5M10 16l1 1 9.5-9.5"></path></svg>',
@@ -293,9 +292,41 @@ function ownerChip(sub) {
   ]);
 }
 
-// 一覧のサムネイルと投稿者の node。見出し・登録の行・登録の動画の上端に並べる。
+// 一覧のサムネイルと投稿者の node。登録の動画の上端に並べる。
 function listMediaNodes(sub) {
   return [listThumb(sub), ownerChip(sub)].filter((node) => node !== null);
+}
+
+// アイコンだけのボタン・リンクの名前のツールチップ。名前ごとに 1 つを作り、同じ名前のボタン・リンクで使い回す。
+const tips = new Map();
+
+function tipId(label) {
+  let tip = tips.get(label);
+  if (!tip) {
+    tip = el("div", { class: "tip", id: `tip-${tips.size}`, popover: "hint", text: label });
+    document.body.append(tip);
+    tips.set(label, tip);
+  }
+  return tip.id;
+}
+
+// アイコンだけのボタン。押すとツールチップを閉じる。
+function iconButton(label, iconName, onClick, cls) {
+  return el(
+    "button",
+    {
+      type: "button",
+      class: cls ? `icon-btn ${cls}` : "icon-btn",
+      "aria-label": label,
+      interestfor: tipId(label),
+      onclick: () => {
+        const tip = tips.get(label);
+        if (tip.matches(":popover-open")) tip.hidePopover();
+        onClick();
+      },
+    },
+    [icon(iconName)],
+  );
 }
 
 /* 未視聴 */
@@ -360,20 +391,7 @@ function createUnwatched() {
         videoLink(video, "vtitle", { text: video.title }),
         el("span", { class: "vdate", text: fmtDateTime(video.registeredAt) }),
       ]),
-      el("button", { type: "button", class: "btn-mark only-pc", onclick: () => markWatched(video) }, [
-        icon("check"),
-        "視聴済みにする",
-      ]),
-      el(
-        "button",
-        {
-          type: "button",
-          class: "icon-btn only-m",
-          "aria-label": "視聴済みにする",
-          onclick: () => markWatched(video),
-        },
-        [icon("checkCircle")],
-      ),
+      iconButton("視聴済みにする", "checkCircle", () => markWatched(video)),
     ]);
   }
 
@@ -384,6 +402,8 @@ function createUnwatched() {
     const shown = expanded.has(key) ? group.videos : group.videos.slice(0, GROUP_LIMIT);
     const rest = group.videos.length - shown.length;
     const name = displayName(sub);
+    // 名前。ユーザーの投稿動画は投稿者のアイコンの横に置く。
+    const nameEl = el("span", { class: "gname", text: name });
     return el("div", { class: "card group", dataset: { key, collapsed: String(isCollapsed) } }, [
       el("header", {}, [
         el(
@@ -399,26 +419,23 @@ function createUnwatched() {
           },
           [
             icon("chev", "chev"),
-            ...listMediaNodes(sub),
-            el("span", { class: "gname", text: name }),
+            listThumb(sub) ?? el("span", { class: "listthumb blank", "aria-hidden": "true" }),
+            el("span", { class: "ownerslot" }, [ownerChip(sub), sub.type === "user" ? nameEl : null]),
+            sub.type === "user" ? null : nameEl,
             el("span", { class: "badge gcount", text: String(group.videos.length) }),
           ],
         ),
-        el("a", { class: "link only-pc", href: `/subscriptions/${sub.type}/${sub.id}`, text: "登録の動画" }),
-        el("a", {
-          class: "icon-btn only-m",
-          href: `/subscriptions/${sub.type}/${sub.id}`,
-          "aria-label": "登録の動画",
-          html: ICONS.list,
-        }),
-        el("button", { type: "button", class: "btn-mark only-pc markall", onclick: () => markAll(group) }, [
-          "すべて視聴済みにする",
-        ]),
         el(
-          "button",
-          { type: "button", class: "icon-btn only-m markall", "aria-label": "すべて視聴済みにする", onclick: () => markAll(group) },
-          [icon("checkDouble")],
+          "a",
+          {
+            class: "icon-btn",
+            href: `/subscriptions/${sub.type}/${sub.id}`,
+            "aria-label": "登録の動画",
+            interestfor: tipId("登録の動画"),
+          },
+          [icon("list")],
         ),
+        iconButton("すべて視聴済みにする", "checkDouble", () => markAll(group), "markall"),
       ]),
       el("ul", { class: "glist" }, shown.map((video) => videoRow(video))),
       rest > 0

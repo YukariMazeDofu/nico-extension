@@ -127,6 +127,43 @@ async def probe_unwatched(page, api: Api, base: str) -> str:
         f"({series_media})",
     )
 
+    # --- グループの見出しの列をそろえる ---
+    columns = await page.eval_on_selector_all(
+        ".group",
+        """gs => gs.map(g => {
+          const x = sel => g.querySelector(sel)?.getBoundingClientRect();
+          return { user: g.dataset.key.startsWith('user:'), owner: x('.ownerslot').left,
+            name: x('.gname').left, nameInOwner: g.querySelector('.ownerslot .gname') !== null, count: x('.gcount').right };
+        })""",
+    )
+    same = lambda values: len(set(round(v) for v in values)) == 1
+    others = [c for c in columns if not c["user"]]
+    check(
+        "グループの見出しどうしで投稿者と名前の左端・未視聴の件数の右端がそろう",
+        len(columns) >= 2
+        and same([c["owner"] for c in columns])
+        and same([c["count"] for c in columns])
+        and same([c["name"] for c in others])
+        and all(c["nameInOwner"] == c["user"] for c in columns),
+        f"({columns})",
+    )
+
+    # --- アイコンだけのボタンのツールチップ ---
+    await page.locator(f'.group[data-key="{SERIES}"] .markall').focus()
+    tip = await awith(
+        lambda: page.evaluate(
+            """key => {
+              const b = document.querySelector(`.group[data-key="${key}"] .markall`);
+              const tip = document.getElementById(b.getAttribute('interestfor'));
+              return tip?.matches(':popover-open') ? tip.textContent : null;
+            }""",
+            SERIES,
+        ),
+        5,
+    )
+    check("「すべて視聴済みにする」にフォーカスでツールチップが出る", tip == "すべて視聴済みにする", f"({tip})")
+    await page.locator(f'.group[data-key="{SERIES}"] .markall').blur()
+
     # --- 10 本まで出して「残り {件数} 本を表示」 ---
     series_videos = api.json("GET", "/api/subscriptions/series/153335/videos?state=unwatched")[1]
     rows_before = await page.locator(f'.group[data-key="{SERIES}"] .vrow').count()
@@ -171,7 +208,7 @@ async def probe_unwatched(page, api: Api, base: str) -> str:
     assert shared, "シリーズ 153335 とユーザー 73 の共通の未視聴動画がない"
     shared_vid = shared[0]
     rows_shared_before = await page.locator(f'.vrow[data-vid="{shared_vid}"]').count()
-    await page.locator(f'.group[data-key="{SERIES}"] .vrow[data-vid="{shared_vid}"] .btn-mark').click()
+    await page.locator(f'.group[data-key="{SERIES}"] .vrow[data-vid="{shared_vid}"] .icon-btn').click()
     both_gone = await awith(lambda: count_zero(page, f'.vrow[data-vid="{shared_vid}"]'))
     unwatched_after = api.unwatched()
     left_both = all(
@@ -215,7 +252,7 @@ async def probe_unwatched(page, api: Api, base: str) -> str:
 
     # --- 「すべて視聴済みにする」の確認 ---
     series_count = len(api.json("GET", "/api/subscriptions/series/153335/videos?state=unwatched")[1])
-    await page.locator(f'.group[data-key="{SERIES}"] .btn-mark.markall').click()
+    await page.locator(f'.group[data-key="{SERIES}"] .markall').click()
     await page.wait_for_selector("#confirm[open]")
     msg = await page.locator("#confirm-msg").text_content()
     await page.locator('#confirm [value="cancel"]').click()
@@ -223,7 +260,7 @@ async def probe_unwatched(page, api: Api, base: str) -> str:
     kept = await page.locator(f'.group[data-key="{SERIES}"]').count() == 1
     check("「すべて視聴済みにする」は確認でキャンセルなら変わらない", msg == f"{series_count} 本を視聴済みにします" and kept, f"({msg})")
 
-    await page.locator(f'.group[data-key="{SERIES}"] .btn-mark.markall').click()
+    await page.locator(f'.group[data-key="{SERIES}"] .markall').click()
     await page.wait_for_selector("#confirm[open]")
     await page.locator('#confirm [value="ok"]').click()
     removed = await awith(eq_count(page, f'.group[data-key="{SERIES}"]', 0))
@@ -243,7 +280,7 @@ async def probe_subscriptions(page, api: Api, base: str) -> None:
     added = await awith(eq_count(page, '.subrow-wrap[data-key="user:29"]', 1), 60)
     check("URL の欄でユーザーの投稿動画を登録できる", bool(added) and ("user", "29") in subs_of(api))
 
-    # --- ユーザーの投稿動画のグループの見出しは投稿者のアイコンだけ（アイコンがなければ代わりの丸）---
+    # --- ユーザーの投稿動画のグループの見出しは一覧のサムネイルの幅を空け、投稿者のアイコンの横に名前（アイコンがなければ代わりの丸）---
     api.json("PATCH", "/api/subscriptions/user/29", {"includeExisting": True})
     await page.goto(f"{base}/")
     await page.wait_for_selector(f'.group[data-key="{USER29}"]')
@@ -251,8 +288,10 @@ async def probe_subscriptions(page, api: Api, base: str) -> None:
         """key => {
           const g = document.querySelector(`.group[data-key="${key}"] .gtoggle`);
           return {
-            listthumb: g.querySelector('.listthumb') !== null,
+            listthumb: g.querySelector('.listthumb img') !== null,
+            blank: g.querySelector('.listthumb.blank') !== null,
             ownername: g.querySelector('.ownername') !== null,
+            name: g.querySelector('.ownerslot .gname')?.textContent || null,
             iconImg: g.querySelector('.owner img') !== null,
             fallback: g.querySelector('.owner span.ownericon') !== null,
           };
@@ -262,6 +301,8 @@ async def probe_subscriptions(page, api: Api, base: str) -> None:
     check(
         "ユーザー 29 のグループの見出しに代わりの丸が出る",
         not user29_media["listthumb"]
+        and user29_media["blank"]
+        and user29_media["name"] is not None
         and not user29_media["ownername"]
         and not user29_media["iconImg"]
         and user29_media["fallback"],
