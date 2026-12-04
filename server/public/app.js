@@ -623,36 +623,36 @@ function createSubscriptions() {
             "登録前の動画も出す",
           ]),
           intervalSelect(sub),
-          el("div", { class: "subactions" }, [
-          el(
-            "button",
-            {
-              type: "button",
-              class: "btn-outline",
-              onclick: async (event) => {
-                event.target.closest("button").disabled = true;
-                try {
-                  Object.assign(sub, await api(`/api/subscriptions/${sub.type}/${sub.id}/refresh`, { method: "POST" }));
-                } finally {
-                  render();
-                }
-              },
-            },
-            [icon("refresh"), "今すぐ取得"],
-          ),
-          el("button", {
-            type: "button",
-            class: "btn-flat",
-            text: "登録解除",
-            onclick: async () => {
-              await api(`/api/subscriptions/${sub.type}/${sub.id}`, { method: "DELETE" });
-              subs = subs.filter((s) => s !== sub);
-              selected.delete(key);
-              render();
-            },
-          }),
-          ]),
         ]),
+      ]),
+      el("div", { class: "subactions" }, [
+        el(
+          "button",
+          {
+            type: "button",
+            class: "btn-outline",
+            onclick: async (event) => {
+              event.target.closest("button").disabled = true;
+              try {
+                Object.assign(sub, await api(`/api/subscriptions/${sub.type}/${sub.id}/refresh`, { method: "POST" }));
+              } finally {
+                render();
+              }
+            },
+          },
+          [icon("refresh"), "今すぐ取得"],
+        ),
+        el("button", {
+          type: "button",
+          class: "btn-flat",
+          text: "登録解除",
+          onclick: async () => {
+            await api(`/api/subscriptions/${sub.type}/${sub.id}`, { method: "DELETE" });
+            subs = subs.filter((s) => s !== sub);
+            selected.delete(key);
+            render();
+          },
+        }),
       ]),
     ]);
     return el("li", { class: "subrow-wrap", dataset: { key } }, [row]);

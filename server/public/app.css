@@ -831,7 +831,7 @@ main {
 .subops {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
   font-size: 13px;
 }
@@ -857,8 +857,8 @@ main {
 
 .subrow > .listthumb {
   align-self: flex-start;
-  width: 64px;
-  height: 36px;
+  width: 96px;
+  height: 54px;
   margin-top: 2px;
 }
 
@@ -884,11 +884,14 @@ main {
   text-align: center;
 }
 
+/* 「今すぐ取得」と「登録解除」は行の右端に縦に並べる */
 .subactions {
+  flex: none;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
   gap: 8px;
-  margin-left: auto;
 }
 
 /* 登録の動画 */
@@ -1411,9 +1414,23 @@ dialog:modal {
     gap: 10px;
   }
 
+  .subrow {
+    flex-wrap: wrap;
+  }
+
   .subrow > .listthumb {
-    width: 48px;
-    height: 27px;
+    width: 64px;
+    height: 36px;
+  }
+
+  .subbody {
+    flex-basis: 0;
+  }
+
+  .subactions {
+    flex-basis: 100%;
+    flex-direction: row;
+    justify-content: flex-end;
   }
 
   .ownerslot {
