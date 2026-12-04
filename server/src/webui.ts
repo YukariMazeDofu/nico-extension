@@ -144,6 +144,18 @@ function subscriptionsPage(): PageOptions {
       <div class="toolbar">
         <h2 id="subs-h">登録 <span class="muted" id="subs-count"></span></h2>
         <label class="cklabel"><input class="ck" type="checkbox" id="stale-only" /> <span id="stale-label">新着のない登録だけ</span></label>
+        <label class="sortlabel">並び
+          <select id="sub-sort">
+            <option value="created">登録順</option>
+            <option value="owner">投稿者順</option>
+            <option value="name">名前順</option>
+            <option value="latest">新着順</option>
+          </select>
+        </label>
+        <div role="group" aria-label="並びの向き" class="seg" id="sub-dir">
+          <button type="button" data-dir="asc" aria-pressed="true">昇順</button>
+          <button type="button" data-dir="desc" aria-pressed="false">降順</button>
+        </div>
         <span class="spacer"></span>
         <button type="button" class="btn-outline" id="refresh-all">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path></svg>
@@ -174,6 +186,7 @@ function subscriptionVideosPage(): PageOptions {
       登録
     </a>
     <div class="subheadline">
+      <span class="listmedia" id="sv-media" hidden></span>
       <span class="kindbadge" id="sv-kind"></span>
       <h1 id="sv-name"></h1>
       <a class="link" id="sv-ext" href="#" target="_blank" rel="noopener" style="display: inline-flex; align-items: center; gap: 4px; font-size: 13px; flex: none">
@@ -183,17 +196,36 @@ function subscriptionVideosPage(): PageOptions {
     </div>
     <div class="toolbar">
       <span class="muted" id="sv-count">未視聴 …</span>
+      <label class="sortlabel" id="sv-sortwrap">並び
+        <select id="sv-sort">
+          <option value="list">一覧の順</option>
+          <option value="posted">投稿日時</option>
+          <option value="added">入れた日時</option>
+        </select>
+      </label>
+      <div role="group" aria-label="並びの向き" class="seg" id="sv-dir">
+        <button type="button" data-dir="asc" aria-pressed="true">昇順</button>
+        <button type="button" data-dir="desc" aria-pressed="false">降順</button>
+      </div>
       <div role="group" aria-label="絞り込み" class="seg" id="sv-filter" style="margin-left: auto">
         <button type="button" data-state="all" aria-pressed="true">すべて</button>
         <button type="button" data-state="unwatched" aria-pressed="false">未視聴</button>
         <button type="button" data-state="watched" aria-pressed="false">視聴済み</button>
       </div>
+      <label class="cklabel" id="sv-selectwrap"><input class="ck" type="checkbox" id="sv-select" /> すべて選ぶ</label>
+    </div>
+    <div class="batchbar" id="sv-batchbar" data-selected="false" hidden>
+      <span id="sv-sel-count" class="strong"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn-outline" id="sv-batch-watched">視聴済みにする</button>
+      <button type="button" class="btn-outline" id="sv-batch-unwatched">未視聴に戻す</button>
     </div>
     <p class="missing" id="sv-missing" hidden>登録されていません。<a class="link" href="/subscriptions">登録</a>へ。</p>
     <div class="tablewrap card">
       <table class="tbl" id="sv-table">
         <thead>
           <tr>
+            <th scope="col" style="width: 36px"><span class="sr-only">選ぶ</span></th>
             <th scope="col" style="width: 150px">状態</th>
             <th scope="col" style="width: 120px"><span class="sr-only">サムネイル</span></th>
             <th scope="col">タイトル</th>

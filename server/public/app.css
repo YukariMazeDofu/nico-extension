@@ -381,6 +381,75 @@ main {
   color: var(--fg-2);
 }
 
+/* 一覧のサムネイルと投稿者 */
+
+.listmedia {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.listthumb {
+  flex: none;
+  width: 80px;
+  height: 45px;
+  border-radius: 4px;
+  background: var(--thumb);
+  overflow: hidden;
+}
+
+.listthumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg-2);
+  font-size: 13px;
+}
+
+.ownericon {
+  flex: none;
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--thumb);
+  object-fit: cover;
+}
+
+.ownername {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sortlabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sortlabel select {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+}
+
 .sw {
   appearance: none;
   flex: none;
@@ -426,8 +495,10 @@ main {
 
 .cklabel {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -603,6 +674,21 @@ main {
   color: inherit;
 }
 
+.gtoggle .listthumb {
+  width: 64px;
+  height: 36px;
+}
+
+.gtoggle .owner {
+  flex: none;
+  max-width: 12em;
+}
+
+.group > header .link {
+  flex: none;
+  white-space: nowrap;
+}
+
 .chev {
   flex: none;
   color: var(--fg-2);
@@ -769,6 +855,11 @@ main {
   margin-top: 2px;
 }
 
+.subrow > .listthumb {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
 /* 登録の動画 */
 
 .backlink {
@@ -786,6 +877,11 @@ main {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.subheadline .listthumb {
+  width: 96px;
+  height: 54px;
 }
 
 .subheadline h1 {
@@ -827,6 +923,7 @@ main {
 
 .thumb-sm {
   display: block;
+  flex: none;
   width: 96px;
   height: 54px;
   border-radius: 4px;
@@ -860,6 +957,23 @@ main {
   background: var(--done-fill);
   border-color: transparent;
   color: var(--done);
+}
+
+.uptobtn {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--link);
+  font-size: 12px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.uptobtn:hover {
+  background: var(--fill);
 }
 
 .excluded {
@@ -1209,6 +1323,15 @@ dialog:modal {
     padding: 0 4px;
   }
 
+  .gtoggle .listthumb {
+    width: 48px;
+    height: 27px;
+  }
+
+  .gtoggle .owner {
+    max-width: 6em;
+  }
+
   .gname {
     font-size: 14px;
   }
@@ -1286,7 +1409,7 @@ dialog:modal {
 
   .tbl tr {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto auto 1fr auto;
     gap: 0 12px;
     padding: 8px 8px 8px 16px;
     border-top: 1px solid var(--border);
@@ -1307,19 +1430,24 @@ dialog:modal {
     padding: 0;
   }
 
-  .tbl .c-thumb {
+  .tbl .c-select {
     grid-column: 1;
     grid-row: 1 / span 3;
   }
 
+  .tbl .c-thumb {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+  }
+
   .tbl .c-state {
-    grid-column: 3;
+    grid-column: 4;
     grid-row: 1 / span 3;
     justify-self: end;
   }
 
   .tbl .c-title {
-    grid-column: 2;
+    grid-column: 3;
     grid-row: 1;
     min-width: 0;
   }
@@ -1333,14 +1461,14 @@ dialog:modal {
   }
 
   .tbl .c-dur {
-    grid-column: 2;
+    grid-column: 3;
     grid-row: 2;
     font: 12px var(--num);
     color: var(--fg-2);
   }
 
   .tbl .c-date {
-    grid-column: 2;
+    grid-column: 3;
     grid-row: 3;
     font: 12px var(--num);
     color: var(--fg-2);
