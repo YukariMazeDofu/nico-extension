@@ -526,10 +526,15 @@ async def probe_settings(page, api: Api, base: str, tmpdir: str) -> None:
     settings = api.json("GET", "/api/settings")[1]
     interval = await page.locator("#set-interval").input_value()
     stale = await page.locator("#set-stale").input_value()
+    views_count = await page.locator("#set-views-max-count").input_value()
+    views_days = await page.locator("#set-views-max-days").input_value()
+    expected_count = "" if settings["viewsMaxCount"] is None else str(settings["viewsMaxCount"])
+    expected_days = "" if settings["viewsMaxDays"] is None else str(settings["viewsMaxDays"])
     check(
         "設定の選択が API と一致",
-        interval == str(settings["defaultIntervalSec"]) and stale == str(settings["staleDays"]),
-        f"({interval}, {stale})",
+        interval == str(settings["defaultIntervalSec"]) and stale == str(settings["staleDays"])
+        and views_count == expected_count and views_days == expected_days,
+        f"({interval}, {stale}, {views_count!r}, {views_days!r})",
     )
 
     # --- 書き出したファイルの取り込みの文 ---
@@ -562,10 +567,27 @@ async def probe_settings(page, api: Api, base: str, tmpdir: str) -> None:
 
     # --- 変えるとすぐに保存 ---
     await page.select_option("#set-interval", "10800")
-    saved = wait_until(lambda: api.json("GET", "/api/settings")[1] == {"defaultIntervalSec": 10800, "staleDays": 365}, 15)
+    saved = wait_until(
+        lambda: api.json("GET", "/api/settings")[1]
+        == {"defaultIntervalSec": 10800, "staleDays": 365, "viewsMaxCount": 1000, "viewsMaxDays": 7},
+        15,
+    )
     check("設定を変えるとすぐに保存する", bool(saved))
     await page.select_option("#set-interval", "3600")
     wait_until(lambda: api.json("GET", "/api/settings")[1]["defaultIntervalSec"] == 3600, 15)
+
+    # --- 「履歴に残す件数」と「履歴に残す期間」は変えるとすぐに保存する（無制限を含む）---
+    await page.select_option("#set-views-max-count", "500")
+    count_saved = wait_until(lambda: api.json("GET", "/api/settings")[1]["viewsMaxCount"] == 500, 15)
+    await page.select_option("#set-views-max-days", "")
+    days_saved = wait_until(lambda: api.json("GET", "/api/settings")[1]["viewsMaxDays"] is None, 15)
+    check("「履歴に残す件数」と「履歴に残す期間」を変えるとすぐに保存する", bool(count_saved) and bool(days_saved))
+    await page.select_option("#set-views-max-count", "1000")
+    await page.select_option("#set-views-max-days", "7")
+    wait_until(
+        lambda: (s := api.json("GET", "/api/settings")[1])["viewsMaxCount"] == 1000 and s["viewsMaxDays"] == 7,
+        15,
+    )
 
     # --- すべて消すの確認（キャンセル）---
     before = len(subs_of(api))

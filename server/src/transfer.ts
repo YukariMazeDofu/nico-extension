@@ -4,6 +4,8 @@ import type { ExportData, ListKey, View, ViewSource } from "./types.ts";
 export const LIST_TYPES: readonly string[] = ["mylist", "series", "user"];
 export const INTERVALS: readonly number[] = [3600, 10800, 21600, 43200, 86400, 604800];
 export const STALE_DAYS: readonly number[] = [30, 90, 180, 365];
+export const VIEWS_MAX_COUNTS: readonly number[] = [100, 500, 1000, 5000, 10000];
+export const VIEWS_MAX_DAYS: readonly number[] = [1, 3, 7, 30, 90, 365];
 export const LIST_ID = /^\d{1,32}$/;
 export const VIDEO_ID = /^[A-Za-z0-9_]+$/;
 
@@ -85,6 +87,16 @@ export function isStaleDays(value: unknown): value is number {
   return typeof value === "number" && STALE_DAYS.includes(value);
 }
 
+// 設定の履歴に残す件数。`null` は無制限。
+export function isViewsMaxCount(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && VIEWS_MAX_COUNTS.includes(value));
+}
+
+// 設定の履歴に残す期間（日）。`null` は無制限。
+export function isViewsMaxDays(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && VIEWS_MAX_DAYS.includes(value));
+}
+
 // `format`・`version`・項目の形を確かめる。取り込みの間隔の受け付けは API と同じ規則。
 export function parseExportData(raw: unknown, minIntervalSec: number): ParseResult {
   const fail = (error: string): ParseResult => ({ ok: false, error });
@@ -97,6 +109,8 @@ export function parseExportData(raw: unknown, minIntervalSec: number): ParseResu
   if (!isRecord(settings) || !isDefaultInterval(settings.defaultIntervalSec) || !isStaleDays(settings.staleDays)) {
     return fail("settings の形が違う");
   }
+  if ("viewsMaxCount" in settings && !isViewsMaxCount(settings.viewsMaxCount)) return fail("settings の viewsMaxCount の形が違う");
+  if ("viewsMaxDays" in settings && !isViewsMaxDays(settings.viewsMaxDays)) return fail("settings の viewsMaxDays の形が違う");
 
   if (!Array.isArray(raw.subscriptions)) return fail("subscriptions が配列でない");
   for (const item of raw.subscriptions) {

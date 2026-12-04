@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountId } from "./account.ts";
 import type { Db } from "./db.ts";
-import { INTERVALS, LIST_ID, LIST_TYPES, STALE_DAYS } from "./transfer.ts";
+import { INTERVALS, LIST_ID, LIST_TYPES, STALE_DAYS, VIEWS_MAX_COUNTS, VIEWS_MAX_DAYS } from "./transfer.ts";
 
 declare const __WEBUI_ASSETS__: { js: string; css: string };
 
@@ -51,6 +51,8 @@ function nav(cls: "topnav" | "bottomnav", current: string, unwatchedCount: numbe
 // 取得の間隔と新着のない期間の `<option>` のラベル。
 const intervalLabel = (sec: number): string => (sec === 604800 ? "1 週間" : sec === 86400 ? "1 日" : `${sec / 3600} 時間`);
 const staleLabel = (days: number): string => (days === 365 ? "1 年" : `${days} 日`);
+const viewsMaxCountLabel = (count: number): string => count.toLocaleString("en-US");
+const viewsMaxDaysLabel = (days: number): string => (days === 7 ? "1 週間" : days === 365 ? "1 年" : `${days} 日`);
 
 interface PageOptions {
   title: string;
@@ -264,6 +266,19 @@ function settingsPage(): PageOptions {
         <select id="set-stale">${STALE_DAYS.map((days) => html`<option value="${days}">${staleLabel(days)}</option>`)}</select>
       </label>
       <p class="small">取得の間隔は登録ごとにも決められます。「既定」の登録はここに従います。</p>
+    </section>
+
+    <section class="card setsection">
+      <h2>履歴</h2>
+      <label class="setrow">
+        履歴に残す件数
+        <select id="set-views-max-count">${VIEWS_MAX_COUNTS.map((count) => html`<option value="${count}">${viewsMaxCountLabel(count)}</option>`)}<option value="">無制限</option></select>
+      </label>
+      <label class="setrow">
+        履歴に残す期間
+        <select id="set-views-max-days">${VIEWS_MAX_DAYS.map((days) => html`<option value="${days}">${viewsMaxDaysLabel(days)}</option>`)}<option value="">無制限</option></select>
+      </label>
+      <p class="small">件数と期間を超えた古い履歴から消えます。履歴が消えても、視聴済みは残ります。</p>
     </section>
 
     <section class="card setsection">

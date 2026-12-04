@@ -13,6 +13,8 @@ import {
   isRecord,
   isStaleDays,
   isView,
+  isViewsMaxCount,
+  isViewsMaxDays,
   parseExportData,
   toView,
   VIDEO_ID,
@@ -304,8 +306,17 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
         if (!isStaleDays(body.staleDays)) throw new HttpError(400, "staleDays が違う");
         settings.staleDays = body.staleDays;
       }
+      if ("viewsMaxCount" in body) {
+        if (!isViewsMaxCount(body.viewsMaxCount)) throw new HttpError(400, "viewsMaxCount が違う");
+        settings.viewsMaxCount = body.viewsMaxCount;
+      }
+      if ("viewsMaxDays" in body) {
+        if (!isViewsMaxDays(body.viewsMaxDays)) throw new HttpError(400, "viewsMaxDays が違う");
+        settings.viewsMaxDays = body.viewsMaxDays;
+      }
       db.setSettings(account, settings);
       db.recomputeAllNextFetch();
+      db.pruneViews(account);
       return c.json(settings);
     }),
   );

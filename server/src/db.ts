@@ -15,7 +15,7 @@ import type {
   View,
 } from "./types.ts";
 
-export const DEFAULT_SETTINGS: Settings = { defaultIntervalSec: 3600, staleDays: 180 };
+export const DEFAULT_SETTINGS: Settings = { defaultIntervalSec: 3600, staleDays: 180, viewsMaxCount: 1000, viewsMaxDays: 7 };
 
 const DDL = `
 CREATE TABLE accounts (
@@ -97,8 +97,14 @@ ALTER TABLE lists ADD COLUMN owner_icon_url TEXT;
 ALTER TABLE views ADD COLUMN thumbnail_url TEXT;
 `;
 
+// 版 3: `settings` の履歴に残す件数と期間。`NULL` は無制限。
+const MIGRATION_3 = `
+ALTER TABLE settings ADD COLUMN views_max_count INTEGER DEFAULT 1000;
+ALTER TABLE settings ADD COLUMN views_max_days INTEGER DEFAULT 7;
+`;
+
 // 版ごとのスキーマの変更。添字 + 1 が版。
-const MIGRATIONS = [DDL, MIGRATION_2];
+const MIGRATIONS = [DDL, MIGRATION_2, MIGRATION_3];
 
 type Row = Record<string, unknown>;
 
@@ -226,6 +232,8 @@ export class Db {
   private readonly viewsList: StatementSync;
   private readonly viewsDelAccount: StatementSync;
   private readonly viewsExport: StatementSync;
+  private readonly viewsDelOlderThan: StatementSync;
+  private readonly viewsDelBeyond: StatementSync;
 
   private readonly listRow: StatementSync;
   private readonly listDue: StatementSync;
@@ -260,11 +268,13 @@ export class Db {
     this.pingSelect = p("SELECT 1 AS ok");
     this.accountsIns = p("INSERT INTO accounts (id, created_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING");
     this.settingsIns = p(
-      "INSERT INTO settings (account_id, default_interval_sec, stale_days) VALUES (?, ?, ?) ON CONFLICT (account_id) DO NOTHING",
+      "INSERT INTO settings (account_id, default_interval_sec, stale_days, views_max_count, views_max_days) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id) DO NOTHING",
     );
-    this.settingsGet = p("SELECT default_interval_sec, stale_days FROM settings WHERE account_id = ?");
+    this.settingsGet = p(
+      "SELECT default_interval_sec, stale_days, views_max_count, views_max_days FROM settings WHERE account_id = ?",
+    );
     this.settingsSet = p(
-      "INSERT INTO settings (account_id, default_interval_sec, stale_days) VALUES (?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET default_interval_sec = excluded.default_interval_sec, stale_days = excluded.stale_days",
+      "INSERT INTO settings (account_id, default_interval_sec, stale_days, views_max_count, views_max_days) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET default_interval_sec = excluded.default_interval_sec, stale_days = excluded.stale_days, views_max_count = excluded.views_max_count, views_max_days = excluded.views_max_days",
     );
 
     this.subIns = p(
@@ -307,6 +317,10 @@ export class Db {
     );
     this.viewsDelAccount = p("DELETE FROM views WHERE account_id = ?");
     this.viewsExport = p(`${VIEW_SELECT} WHERE vw.account_id = ?`);
+    this.viewsDelOlderThan = p("DELETE FROM views WHERE account_id = ?1 AND at < ?2");
+    this.viewsDelBeyond = p(
+      "DELETE FROM views WHERE rowid IN (SELECT rowid FROM views WHERE account_id = ?1 ORDER BY at DESC LIMIT -1 OFFSET ?2)",
+    );
 
     this.listRow = p("SELECT fetched_at, latest_item_at, error_at FROM lists WHERE type = ? AND id = ?");
     this.listDue = p(
@@ -377,7 +391,13 @@ export class Db {
 
   ensureDefaultAccount(): void {
     this.accountsIns.run(ACCOUNT_ID, Date.now());
-    this.settingsIns.run(ACCOUNT_ID, DEFAULT_SETTINGS.defaultIntervalSec, DEFAULT_SETTINGS.staleDays);
+    this.settingsIns.run(
+      ACCOUNT_ID,
+      DEFAULT_SETTINGS.defaultIntervalSec,
+      DEFAULT_SETTINGS.staleDays,
+      DEFAULT_SETTINGS.viewsMaxCount,
+      DEFAULT_SETTINGS.viewsMaxDays,
+    );
   }
 
   ping(): void {
@@ -386,11 +406,22 @@ export class Db {
 
   getSettings(account: string): Settings {
     const row = this.settingsGet.get(account) as Row;
-    return { defaultIntervalSec: Number(row.default_interval_sec), staleDays: Number(row.stale_days) };
+    return {
+      defaultIntervalSec: Number(row.default_interval_sec),
+      staleDays: Number(row.stale_days),
+      viewsMaxCount: intOrNull(row.views_max_count),
+      viewsMaxDays: intOrNull(row.views_max_days),
+    };
   }
 
   setSettings(account: string, settings: Settings): void {
-    this.settingsSet.run(account, settings.defaultIntervalSec, settings.staleDays);
+    this.settingsSet.run(
+      account,
+      settings.defaultIntervalSec,
+      settings.staleDays,
+      settings.viewsMaxCount,
+      settings.viewsMaxDays,
+    );
   }
 
   private subFrom(row: Row): SubInternal {
@@ -674,13 +705,27 @@ export class Db {
   }
 
   // 履歴を足し、その動画を視聴済みにする。同じ videoId と at の組は重ねない。
+  // 足したあとに設定の件数と期間で古いものを消す（視聴済みは消さない）。
   addViews(account: string, views: View[]): void {
     this.tx(() => {
       for (const view of views) {
         this.viewIns.run(account, view.videoId, view.at, view.title, view.thumbnailUrl, view.source);
         this.watchedIns.run(account, view.videoId, view.at);
       }
+      this.pruneViewsTx(account);
     });
+  }
+
+  // 設定の件数と期間を超えた古い履歴を消す（`at` の新しい順。`NULL` の条件は無制限）。
+  // 視聴済みは別表のまま残る。トランザクションは呼び出し側で張る。
+  private pruneViewsTx(account: string): void {
+    const { viewsMaxCount, viewsMaxDays } = this.getSettings(account);
+    if (viewsMaxDays !== null) this.viewsDelOlderThan.run(account, Date.now() - viewsMaxDays * 86_400_000);
+    if (viewsMaxCount !== null) this.viewsDelBeyond.run(account, viewsMaxCount);
+  }
+
+  pruneViews(account: string): void {
+    this.tx(() => this.pruneViewsTx(account));
   }
 
   listViews(account: string, before: number | null, limit: number): View[] {
@@ -712,7 +757,15 @@ export class Db {
   applyImport(account: string, data: ExportData): ImportResult {
     const result: ImportResult = { subscriptions: 0, watched: 0, views: 0, added: [] };
     this.tx(() => {
-      this.settingsSet.run(account, data.settings.defaultIntervalSec, data.settings.staleDays);
+      // `viewsMaxCount`・`viewsMaxDays` を持たないファイルはその 2 つを今の値のままにする。
+      const current = this.getSettings(account);
+      this.settingsSet.run(
+        account,
+        data.settings.defaultIntervalSec,
+        data.settings.staleDays,
+        data.settings.viewsMaxCount === undefined ? current.viewsMaxCount : data.settings.viewsMaxCount,
+        data.settings.viewsMaxDays === undefined ? current.viewsMaxDays : data.settings.viewsMaxDays,
+      );
       for (const sub of data.subscriptions) {
         if (this.subExists.get(account, sub.type, sub.id) === undefined) {
           this.subIns.run(account, sub.type, sub.id, sub.includeExisting ? 1 : 0, sub.enabled ? 1 : 0, sub.intervalSec, sub.createdAt);
@@ -734,6 +787,7 @@ export class Db {
         const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.thumbnailUrl, v.source);
         if (Number(run.changes) > 0) result.views += 1;
       }
+      this.pruneViewsTx(account);
       this.recomputeAllNextFetch();
     });
     return result;
@@ -744,7 +798,7 @@ export class Db {
       this.subDelAccount.run(account);
       this.watchedDelAccount.run(account);
       this.viewsDelAccount.run(account);
-      this.settingsSet.run(account, DEFAULT_SETTINGS.defaultIntervalSec, DEFAULT_SETTINGS.staleDays);
+      this.setSettings(account, DEFAULT_SETTINGS);
       this.listsDelOrphans.run();
     });
   }

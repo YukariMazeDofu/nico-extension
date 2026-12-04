@@ -1085,6 +1085,8 @@ function createHistory() {
 function createSettings() {
   const intervalEl = document.getElementById("set-interval");
   const staleEl = document.getElementById("set-stale");
+  const viewsMaxCountEl = document.getElementById("set-views-max-count");
+  const viewsMaxDaysEl = document.getElementById("set-views-max-days");
   const importBtn = document.getElementById("import-btn");
   const importFile = document.getElementById("import-file");
   const importMsg = document.getElementById("import-msg");
@@ -1095,6 +1097,8 @@ function createSettings() {
   function apply(settings) {
     intervalEl.value = String(settings.defaultIntervalSec);
     staleEl.value = String(settings.staleDays);
+    viewsMaxCountEl.value = settings.viewsMaxCount === null ? "" : String(settings.viewsMaxCount);
+    viewsMaxDaysEl.value = settings.viewsMaxDays === null ? "" : String(settings.viewsMaxDays);
   }
 
   async function load() {
@@ -1112,8 +1116,12 @@ function createSettings() {
     apply(next);
   }
 
+  const selectOrNull = (el) => (el.value === "" ? null : Number(el.value));
+
   intervalEl.addEventListener("change", () => patch({ defaultIntervalSec: Number(intervalEl.value) }));
   staleEl.addEventListener("change", () => patch({ staleDays: Number(staleEl.value) }));
+  viewsMaxCountEl.addEventListener("change", () => patch({ viewsMaxCount: selectOrNull(viewsMaxCountEl) }));
+  viewsMaxDaysEl.addEventListener("change", () => patch({ viewsMaxDays: selectOrNull(viewsMaxDaysEl) }));
 
   importBtn.addEventListener("click", () => importFile.click());
 

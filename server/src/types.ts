@@ -67,6 +67,16 @@ export interface View {
 export interface Settings {
   defaultIntervalSec: number;
   staleDays: number;
+  viewsMaxCount: number | null;
+  viewsMaxDays: number | null;
+}
+
+// ファイルの `settings`。`viewsMaxCount`・`viewsMaxDays` を持たないファイルもあり、その 2 つは今の値のままにする。
+export interface FileSettings {
+  defaultIntervalSec: number;
+  staleDays: number;
+  viewsMaxCount?: number | null;
+  viewsMaxDays?: number | null;
 }
 
 export interface ExportSubscription {
@@ -87,7 +97,7 @@ export interface ExportData {
   format: "nico-list";
   version: 1;
   exportedAt: number;
-  settings: Settings;
+  settings: FileSettings;
   subscriptions: ExportSubscription[];
   watched: ExportWatched[];
   views: View[];

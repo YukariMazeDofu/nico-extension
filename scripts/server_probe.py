@@ -203,6 +203,51 @@ def main() -> None:
         dupes = [v for v in api.json("GET", "/api/views")[1] if v["videoId"] == v1 and v["at"] == base_at - 200_000]
         check("同じ videoId と at の履歴を重ねない", len(dupes) == 1)
 
+        # 既定の「履歴に残す期間」は 1 週間
+        api.json("DELETE", "/api/watched", body={"videoIds": [v0]})
+        before = sub_get(api, "series", "153335")["unwatchedCount"]
+        old_at = int(time.time() * 1000) - 8 * 86_400_000
+        status, _ = api.json(
+            "POST", "/api/views",
+            body=[{"videoId": v0, "title": "8 日前", "at": old_at, "source": "webui"}],
+        )
+        after_views = api.json("GET", "/api/views")[1]
+        after = sub_get(api, "series", "153335")
+        check(
+            "8 日前の履歴は残らずその動画は視聴済みになる",
+            status == 204 and not any(v["at"] == old_at for v in after_views) and after["unwatchedCount"] == before - 1,
+            f"({before} -> {after['unwatchedCount']})",
+        )
+        if db is not None:
+            conn = sqlite3.connect(db, timeout=15)
+            conn.execute(
+                "INSERT INTO views (account_id, video_id, at, title, source) VALUES ('default', '__probe_tick__', ?, 'tick', 'webui')",
+                (int(time.time() * 1000) - 8 * 86_400_000,),
+            )
+            conn.commit()
+            conn.close()
+            ticked = wait_until(lambda: "__probe_tick__" not in {v["videoId"] for v in api.json("GET", "/api/views?limit=1000")[1]}, 15)
+            check("scheduler の tick ごとに古い履歴が消える", bool(ticked))
+        else:
+            check("scheduler の tick ごとに古い履歴が消える", True, "(skip: --url)")
+
+        # 「履歴に残す件数」を 100 にして 101 件送ると最も古い 1 件が消える
+        status, _ = api.json("PATCH", "/api/settings", body={"viewsMaxCount": 100})
+        base_count = int(time.time() * 1000)
+        api.json(
+            "POST", "/api/views",
+            body=[{"videoId": v0, "title": f"C{i}", "at": base_count + i, "source": "webui"} for i in range(101)],
+        )
+        pruned = api.json("GET", "/api/views?limit=1000")[1]
+        check(
+            "「履歴に残す件数」100 に 101 件送ると最も古い 1 件が消える",
+            status == 200 and len(pruned) == 100 and not any(v["at"] == base_count for v in pruned)
+            and all(v["videoId"] == v0 and v["at"] > base_count for v in pruned),
+            f"({len(pruned)} 件)",
+        )
+        status, _ = api.json("PATCH", "/api/settings", body={"viewsMaxCount": 1000})
+        check("「履歴に残す件数」を 1,000 に戻せる", status == 200)
+
         # --- 一覧の取得 ---
         series = api.json("PATCH", "/api/subscriptions/series/153335", body={"intervalSec": 5})[1]
         bad0 = api.json("PATCH", "/api/subscriptions/series/153335", body={"intervalSec": 0})[0]
@@ -294,10 +339,20 @@ def main() -> None:
         # --- 設定 ---
         settings = api.json("GET", "/api/settings")[1]
         bad = api.json("PATCH", "/api/settings", body={"defaultIntervalSec": 7})[0]
+        bad_count = api.json("PATCH", "/api/settings", body={"viewsMaxCount": 200})[0]
+        bad_days = api.json("PATCH", "/api/settings", body={"viewsMaxDays": 2})[0]
         check(
             "設定の既定値と 400",
-            settings == {"defaultIntervalSec": 3600, "staleDays": 180} and bad == 400,
+            settings == {"defaultIntervalSec": 3600, "staleDays": 180, "viewsMaxCount": 1000, "viewsMaxDays": 7}
+            and bad == 400 and bad_count == 400 and bad_days == 400,
+            f"({settings} / {bad} {bad_count} {bad_days})",
         )
+        status, unlimited = api.json("PATCH", "/api/settings", body={"viewsMaxCount": None, "viewsMaxDays": None})
+        check(
+            "「履歴に残す件数」と「期間」は無制限を受け付ける",
+            status == 200 and unlimited["viewsMaxCount"] is None and unlimited["viewsMaxDays"] is None,
+        )
+        api.json("PATCH", "/api/settings", body={"viewsMaxCount": 1000, "viewsMaxDays": 7})
         mylist = sub_get(api, "mylist", "2973737")
         before_diff = mylist["nextFetchAt"] - mylist["fetchedAt"]
         status, new_settings = api.json("PATCH", "/api/settings", body={"defaultIntervalSec": 10800})
@@ -354,7 +409,8 @@ def main() -> None:
         empty_settings = api.json("GET", "/api/settings")[1]
         check(
             "すべて消すと空で設定は既定",
-            empty_subs == [] and empty_views == [] and empty_settings == {"defaultIntervalSec": 3600, "staleDays": 180}
+            empty_subs == [] and empty_views == []
+            and empty_settings == {"defaultIntervalSec": 3600, "staleDays": 180, "viewsMaxCount": 1000, "viewsMaxDays": 7}
             and api.json("GET", "/api/unwatched")[1] == [],
         )
         status, counts = api.json("POST", "/api/import", body=exported)
@@ -411,6 +467,15 @@ def main() -> None:
         legacy = dict(exported, views=[{"videoId": "sm9", "title": "旧形式", "at": 1, "source": "webui"}])
         status, counts = api.json("POST", "/api/import", body=legacy)
         check("履歴に thumbnailUrl のないファイルを取り込める", status == 200 and counts["views"] == 1, f"({status} {counts})")
+
+        settings_now = api.json("GET", "/api/settings")[1]
+        no_views_keys = dict(exported, settings={k: v for k, v in exported["settings"].items() if k not in ("viewsMaxCount", "viewsMaxDays")})
+        status, counts = api.json("POST", "/api/import", body=no_views_keys)
+        check(
+            "settings に viewsMaxCount・viewsMaxDays のないファイルを取り込み、その 2 つは今のまま",
+            status == 200 and api.json("GET", "/api/settings")[1] == settings_now,
+            f"({status} {counts})",
+        )
 
         # --- 一覧の API の形 ---
         groups = api.json("GET", "/api/unwatched?order=old")[1]
