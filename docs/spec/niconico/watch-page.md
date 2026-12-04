@@ -25,6 +25,7 @@
 | `video.registeredAt` | ○ | `info.registeredAt` | 投稿日時 |
 | `video.duration` | | `duration` | 動画の長さ（秒）。[URL の再生位置](../extension/behavior.md#url-の再生位置)の上限。ないときは上限を設けない |
 | `video.count`（`view`・`comment`・`mylist`・`like`） | ○ | `info.count` | 上段の各カウント（`like` は[いいね！の欄](../extension/behavior.md#いいね)） |
+| `video.thumbnail`（`middle`・`normal`） | | `thumbnailUrl` | [視聴の記録](../extension/behavior.md#視聴の記録)の履歴のサムネイル。`middle`、`null` なら `normal`、どちらもなければ `null` |
 | `video.isLikedByViewer` | | `liked` | いいね！の状態（[like.md](like.md)）。ないときは `false` |
 | `tags.items[]`（`name`・`isLocked`） | ○ | `info.tags` | タグ |
 | `genre`（`label`・`isNotSet`） | | `info.genre` | `isNotSet` なら出さない |

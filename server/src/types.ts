@@ -15,6 +15,13 @@ export interface SubscriptionError {
   at: number;
 }
 
+// 一覧の投稿者。
+export interface ListOwner {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+}
+
 export interface Subscription {
   type: ListType;
   id: string;
@@ -29,6 +36,8 @@ export interface Subscription {
   error: SubscriptionError | null;
   unwatchedCount: number;
   videoCount: number;
+  thumbnailUrl: string | null;
+  owner: ListOwner | null;
 }
 
 export interface Video {
@@ -50,6 +59,7 @@ export interface UnwatchedGroup {
 export interface View {
   videoId: string;
   title: string;
+  thumbnailUrl: string | null;
   at: number;
   source: ViewSource;
 }
@@ -57,6 +67,16 @@ export interface View {
 export interface Settings {
   defaultIntervalSec: number;
   staleDays: number;
+  viewsMaxCount: number | null;
+  viewsMaxDays: number | null;
+}
+
+// ファイルの `settings`。`viewsMaxCount`・`viewsMaxDays` を持たないファイルもあり、その 2 つは今の値のままにする。
+export interface FileSettings {
+  defaultIntervalSec: number;
+  staleDays: number;
+  viewsMaxCount?: number | null;
+  viewsMaxDays?: number | null;
 }
 
 export interface ExportSubscription {
@@ -77,7 +97,7 @@ export interface ExportData {
   format: "nico-list";
   version: 1;
   exportedAt: number;
-  settings: Settings;
+  settings: FileSettings;
   subscriptions: ExportSubscription[];
   watched: ExportWatched[];
   views: View[];

@@ -38,3 +38,22 @@ ID はどれも数字。ユーザーのページのタブ（投稿動画・マ�
 - **コード**: `server/src/nico.ts`。
 - **確かめ方**: `server_probe.py` で、シリーズ `153335` とユーザー `29` を登録して、動画の件数が `totalCount` と一致すること。
 - **壊れたとき**: Web UI の登録の欄に「取得に失敗しました (…)」が出て、未視聴に新しい動画が増えない。
+
+## 一覧のサムネイルと投稿者
+
+[API](#api) の応答のうち、[同期サーバー](../server/behavior.md#一覧の取得)が一覧のサムネイルと投稿者に使う値。
+
+| 一覧 | サムネイル | 投稿者 |
+| --- | --- | --- |
+| マイリスト | なし。同期サーバーは一覧の中の順で先頭の動画の `thumbnail.listingUrl` を使う | `data.mylist.owner`（`id`・`name`・`iconUrl`） |
+| シリーズ | `data.detail.thumbnailUrl` | `data.detail.owner`。`type` が `user` のとき `id`・`user.nickname`・`user.icons.small` |
+| ユーザーの投稿動画 | なし | `nvapi /v1/users/{ユーザー ID}` の `data.user.nickname`・`icons.small`。非公開のユーザーは 404 `NOT_FOUND` で取れない |
+
+- 投稿者の `id` はどれも文字列（`/v1/users` の `data.user.id` は数）。
+- 動画の項目の `owner`（`ownerType`・`visibility`・`id`・`name`・`iconUrl`）は使わない。非公開のユーザーの投稿動画では `name`・`iconUrl` が `null`。
+- `data.detail.owner.type` が `user` でないシリーズ（チャンネルのシリーズ）は、同期サーバーは投稿者を持たない。
+
+- **確認**: 2026-12-04、Cookie なしの `curl` で、`/v2/series/153335`・`/v2/mylists/2973737`・`/v1/users/2`・`/v3/users/29/videos`。
+- **コード**: `server/src/nico.ts`。
+- **確かめ方**: `server_probe.py` で、シリーズ `153335`・マイリスト `2973737`・ユーザー `29` の `thumbnailUrl` と `owner`。
+- **壊れたとき**: Web UI の一覧のサムネイルが代わりの枠に、投稿者が出なくなる。

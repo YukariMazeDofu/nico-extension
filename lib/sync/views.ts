@@ -5,7 +5,7 @@ import { postViews } from './client';
 
 const PENDING_VIEWS_LIMIT = 1_000;
 
-/** 送れなかった履歴。全体の配列を 1 つの値に持つ */
+/** 送れなかった履歴。全体の配列を 1 つの値に持つ。`thumbnailUrl` のない古い要素もそのまま送る */
 export const pendingViews = storage.defineItem<View[]>('local:pendingViews', { fallback: [] });
 
 let queue = Promise.resolve();
@@ -47,5 +47,5 @@ export function sendViews(newViews: View[]): Promise<void> {
 }
 
 /** オーバーレイで開いた動画の履歴を送る（開いた日時を `at` にする） */
-export const reportView = (videoId: string, title: string) =>
-  sendViews([{ videoId, title, at: Date.now(), source: 'extension' }]);
+export const reportView = (videoId: string, title: string, thumbnailUrl: string | null) =>
+  sendViews([{ videoId, title, thumbnailUrl, at: Date.now(), source: 'extension' }]);

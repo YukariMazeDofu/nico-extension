@@ -2,9 +2,20 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { ACCOUNT_ID } from "./account.ts";
 import type { NicoVideo } from "./nico.ts";
-import type { ExportData, ExportSubscription, ListKey, ListType, Settings, Subscription, UnwatchedGroup, Video, View } from "./types.ts";
+import type {
+  ExportData,
+  ExportSubscription,
+  ListKey,
+  ListOwner,
+  ListType,
+  Settings,
+  Subscription,
+  UnwatchedGroup,
+  Video,
+  View,
+} from "./types.ts";
 
-export const DEFAULT_SETTINGS: Settings = { defaultIntervalSec: 3600, staleDays: 180 };
+export const DEFAULT_SETTINGS: Settings = { defaultIntervalSec: 3600, staleDays: 180, viewsMaxCount: 1000, viewsMaxDays: 7 };
 
 const DDL = `
 CREATE TABLE accounts (
@@ -77,10 +88,32 @@ CREATE INDEX idx_lists_next_fetch ON lists (next_fetch_at);
 CREATE INDEX idx_views_account_at ON views (account_id, at);
 `;
 
+// 版 2: 一覧のサムネイルと投稿者、履歴のサムネイル。
+const MIGRATION_2 = `
+ALTER TABLE lists ADD COLUMN thumbnail_url TEXT;
+ALTER TABLE lists ADD COLUMN owner_id TEXT;
+ALTER TABLE lists ADD COLUMN owner_name TEXT;
+ALTER TABLE lists ADD COLUMN owner_icon_url TEXT;
+ALTER TABLE views ADD COLUMN thumbnail_url TEXT;
+`;
+
+// 版 3: `settings` の履歴に残す件数と期間。`NULL` は無制限。
+const MIGRATION_3 = `
+ALTER TABLE settings ADD COLUMN views_max_count INTEGER DEFAULT 1000;
+ALTER TABLE settings ADD COLUMN views_max_days INTEGER DEFAULT 7;
+`;
+
+// 版ごとのスキーマの変更。添字 + 1 が版。
+const MIGRATIONS = [DDL, MIGRATION_2, MIGRATION_3];
+
 type Row = Record<string, unknown>;
 
 function intOrNull(v: unknown): number | null {
   return v === null || v === undefined ? null : Number(v);
+}
+
+function strOrNull(v: unknown): string | null {
+  return v === null || v === undefined ? null : String(v);
 }
 
 // 未視聴の条件。「一覧に基準の取得日時があり、includeExisting の規則で対象で、まだ視聴していない」。
@@ -93,6 +126,8 @@ export interface FullFetchResult {
   type: ListType;
   id: string;
   name: string;
+  thumbnailUrl: string | null;
+  owner: ListOwner | null;
   now: number;
   latestItemAt: number | null;
   videos: NicoVideo[];
@@ -101,7 +136,7 @@ export interface FullFetchResult {
 
 export interface UserFetchResult {
   id: string;
-  name: string;
+  owner: ListOwner;
   now: number;
   videos: NicoVideo[];
   newVideoIds: string[];
@@ -128,7 +163,8 @@ interface SubInternal {
 const SUB_SELECT = `
 SELECT s.type AS type, s.list_id AS list_id, s.include_existing AS include_existing, s.enabled AS enabled,
        s.interval_sec AS interval_sec, s.created_at AS created_at, s.baseline_at AS baseline_at,
-       l.name AS name, l.fetched_at AS fetched_at, l.next_fetch_at AS next_fetch_at, l.latest_item_at AS latest_item_at,
+       l.name AS name, l.thumbnail_url AS thumbnail_url, l.owner_id AS owner_id, l.owner_name AS owner_name,
+       l.owner_icon_url AS owner_icon_url, l.fetched_at AS fetched_at, l.next_fetch_at AS next_fetch_at, l.latest_item_at AS latest_item_at,
        l.error_status AS error_status, l.error_code AS error_code, l.error_at AS error_at,
        (SELECT COUNT(*) FROM list_items li WHERE li.type = s.type AND li.list_id = s.list_id) AS video_count,
        (SELECT COUNT(*) FROM list_items li
@@ -143,6 +179,12 @@ SELECT li.video_id AS video_id, li.added_at AS added_at, li.first_seen_at AS fir
        (SELECT COUNT(*) FROM watched w WHERE w.account_id = ?1 AND w.video_id = li.video_id) AS watched_count
 FROM list_items li JOIN videos v ON v.id = li.video_id
 WHERE li.type = ?2 AND li.list_id = ?3`;
+
+// 履歴のサムネイルは、履歴にないときは動画の情報のもの。
+const VIEW_SELECT = `
+SELECT vw.video_id AS video_id, vw.title AS title, vw.at AS at, vw.source AS source,
+       COALESCE(vw.thumbnail_url, NULLIF(v.thumbnail_url, '')) AS thumbnail_url
+FROM views vw LEFT JOIN videos v ON v.id = vw.video_id`;
 
 // 1 トランザクションでまとめ、失敗したら戻して投げ直す。
 function transact<T>(db: DatabaseSync, fn: () => T): T {
@@ -170,6 +212,7 @@ export class Db {
   private readonly subExists: StatementSync;
   private readonly subGet: StatementSync;
   private readonly subAll: StatementSync;
+  private readonly unwatchedTotalSelect: StatementSync;
   private readonly subSetInclude: StatementSync;
   private readonly subSetEnabled: StatementSync;
   private readonly subSetInterval: StatementSync;
@@ -189,6 +232,8 @@ export class Db {
   private readonly viewsList: StatementSync;
   private readonly viewsDelAccount: StatementSync;
   private readonly viewsExport: StatementSync;
+  private readonly viewsDelOlderThan: StatementSync;
+  private readonly viewsDelBeyond: StatementSync;
 
   private readonly listRow: StatementSync;
   private readonly listDue: StatementSync;
@@ -223,11 +268,13 @@ export class Db {
     this.pingSelect = p("SELECT 1 AS ok");
     this.accountsIns = p("INSERT INTO accounts (id, created_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING");
     this.settingsIns = p(
-      "INSERT INTO settings (account_id, default_interval_sec, stale_days) VALUES (?, ?, ?) ON CONFLICT (account_id) DO NOTHING",
+      "INSERT INTO settings (account_id, default_interval_sec, stale_days, views_max_count, views_max_days) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id) DO NOTHING",
     );
-    this.settingsGet = p("SELECT default_interval_sec, stale_days FROM settings WHERE account_id = ?");
+    this.settingsGet = p(
+      "SELECT default_interval_sec, stale_days, views_max_count, views_max_days FROM settings WHERE account_id = ?",
+    );
     this.settingsSet = p(
-      "INSERT INTO settings (account_id, default_interval_sec, stale_days) VALUES (?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET default_interval_sec = excluded.default_interval_sec, stale_days = excluded.stale_days",
+      "INSERT INTO settings (account_id, default_interval_sec, stale_days, views_max_count, views_max_days) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET default_interval_sec = excluded.default_interval_sec, stale_days = excluded.stale_days, views_max_count = excluded.views_max_count, views_max_days = excluded.views_max_days",
     );
 
     this.subIns = p(
@@ -237,6 +284,12 @@ export class Db {
     this.subForList = p("SELECT 1 AS ok FROM subscriptions WHERE type = ? AND list_id = ? LIMIT 1");
     this.subGet = p(`${SUB_SELECT} WHERE s.account_id = ? AND s.type = ? AND s.list_id = ?`);
     this.subAll = p(`${SUB_SELECT} WHERE s.account_id = ? ORDER BY s.created_at`);
+    this.unwatchedTotalSelect = p(
+      `SELECT COALESCE(SUM((SELECT COUNT(*) FROM list_items li
+         WHERE li.type = s.type AND li.list_id = s.list_id
+           AND ${unwatchedCondition("s.baseline_at", "s.include_existing", "s.account_id")})), 0) AS total
+       FROM subscriptions s WHERE s.account_id = ?`,
+    );
     this.subSetInclude = p("UPDATE subscriptions SET include_existing = ? WHERE account_id = ? AND type = ? AND list_id = ?");
     this.subSetEnabled = p("UPDATE subscriptions SET enabled = ? WHERE account_id = ? AND type = ? AND list_id = ?");
     this.subSetInterval = p("UPDATE subscriptions SET interval_sec = ? WHERE account_id = ? AND type = ? AND list_id = ?");
@@ -256,12 +309,18 @@ export class Db {
     this.watchedDelAccount = p("DELETE FROM watched WHERE account_id = ?");
     this.watchedExport = p("SELECT video_id, at FROM watched WHERE account_id = ?");
 
-    this.viewIns = p("INSERT OR IGNORE INTO views (account_id, video_id, at, title, source) VALUES (?, ?, ?, ?, ?)");
+    this.viewIns = p(
+      "INSERT OR IGNORE INTO views (account_id, video_id, at, title, thumbnail_url, source) VALUES (?, ?, ?, ?, ?, ?)",
+    );
     this.viewsList = p(
-      "SELECT video_id, title, at, source FROM views WHERE account_id = ?1 AND (?2 IS NULL OR at < ?2) ORDER BY at DESC LIMIT ?3",
+      `${VIEW_SELECT} WHERE vw.account_id = ?1 AND (?2 IS NULL OR vw.at < ?2) ORDER BY vw.at DESC LIMIT ?3`,
     );
     this.viewsDelAccount = p("DELETE FROM views WHERE account_id = ?");
-    this.viewsExport = p("SELECT video_id, title, at, source FROM views WHERE account_id = ?");
+    this.viewsExport = p(`${VIEW_SELECT} WHERE vw.account_id = ?`);
+    this.viewsDelOlderThan = p("DELETE FROM views WHERE account_id = ?1 AND at < ?2");
+    this.viewsDelBeyond = p(
+      "DELETE FROM views WHERE rowid IN (SELECT rowid FROM views WHERE account_id = ?1 ORDER BY at DESC LIMIT -1 OFFSET ?2)",
+    );
 
     this.listRow = p("SELECT fetched_at, latest_item_at, error_at FROM lists WHERE type = ? AND id = ?");
     this.listDue = p(
@@ -269,9 +328,12 @@ export class Db {
     );
     this.listAll = p("SELECT type, id FROM lists");
     this.listUpsertFetch = p(
-      `INSERT INTO lists (type, id, name, fetched_at, next_fetch_at, latest_item_at) VALUES (?, ?, ?, ?, NULL, ?)
-       ON CONFLICT (type, id) DO UPDATE SET name = excluded.name, fetched_at = excluded.fetched_at,
-         latest_item_at = excluded.latest_item_at, error_status = NULL, error_code = NULL, error_at = NULL`,
+      `INSERT INTO lists (type, id, name, thumbnail_url, owner_id, owner_name, owner_icon_url, fetched_at, next_fetch_at, latest_item_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+       ON CONFLICT (type, id) DO UPDATE SET name = excluded.name, thumbnail_url = excluded.thumbnail_url,
+         owner_id = excluded.owner_id, owner_name = excluded.owner_name, owner_icon_url = excluded.owner_icon_url,
+         fetched_at = excluded.fetched_at, latest_item_at = excluded.latest_item_at,
+         error_status = NULL, error_code = NULL, error_at = NULL`,
     );
     this.listErrorSet = p(
       `INSERT INTO lists (type, id, name, error_status, error_code, error_at) VALUES (?, ?, '', ?, ?, ?)
@@ -329,7 +391,13 @@ export class Db {
 
   ensureDefaultAccount(): void {
     this.accountsIns.run(ACCOUNT_ID, Date.now());
-    this.settingsIns.run(ACCOUNT_ID, DEFAULT_SETTINGS.defaultIntervalSec, DEFAULT_SETTINGS.staleDays);
+    this.settingsIns.run(
+      ACCOUNT_ID,
+      DEFAULT_SETTINGS.defaultIntervalSec,
+      DEFAULT_SETTINGS.staleDays,
+      DEFAULT_SETTINGS.viewsMaxCount,
+      DEFAULT_SETTINGS.viewsMaxDays,
+    );
   }
 
   ping(): void {
@@ -338,11 +406,22 @@ export class Db {
 
   getSettings(account: string): Settings {
     const row = this.settingsGet.get(account) as Row;
-    return { defaultIntervalSec: Number(row.default_interval_sec), staleDays: Number(row.stale_days) };
+    return {
+      defaultIntervalSec: Number(row.default_interval_sec),
+      staleDays: Number(row.stale_days),
+      viewsMaxCount: intOrNull(row.views_max_count),
+      viewsMaxDays: intOrNull(row.views_max_days),
+    };
   }
 
   setSettings(account: string, settings: Settings): void {
-    this.settingsSet.run(account, settings.defaultIntervalSec, settings.staleDays);
+    this.settingsSet.run(
+      account,
+      settings.defaultIntervalSec,
+      settings.staleDays,
+      settings.viewsMaxCount,
+      settings.viewsMaxDays,
+    );
   }
 
   private subFrom(row: Row): SubInternal {
@@ -366,6 +445,11 @@ export class Db {
             : { status: errorStatus, code: String(row.error_code), at: Number(row.error_at) },
         unwatchedCount: Number(row.unwatched_count),
         videoCount: Number(row.video_count),
+        thumbnailUrl: strOrNull(row.thumbnail_url),
+        owner:
+          strOrNull(row.owner_id) === null
+            ? null
+            : { id: String(row.owner_id), name: String(row.owner_name), iconUrl: strOrNull(row.owner_icon_url) },
       },
       baselineAt: intOrNull(row.baseline_at),
     };
@@ -378,6 +462,11 @@ export class Db {
 
   subscriptions(account: string): Subscription[] {
     return (this.subAll.all(account) as Row[]).map((row) => this.subFrom(row).subscription);
+  }
+
+  // 登録ごとの未視聴の件数の合計。
+  unwatchedTotal(account: string): number {
+    return Number((this.unwatchedTotalSelect.get(account) as Row).total);
   }
 
   hasSubscription(account: string, type: ListType, id: string): boolean {
@@ -461,12 +550,25 @@ export class Db {
     for (const row of this.listAll.all() as Row[]) this.recomputeNextFetch(String(row.type) as ListType, String(row.id));
   }
 
+  private upsertList(list: {
+    type: ListType;
+    id: string;
+    name: string;
+    thumbnailUrl: string | null;
+    owner: ListOwner | null;
+    now: number;
+    latestItemAt: number | null;
+  }): void {
+    const { type, id, name, thumbnailUrl, owner, now, latestItemAt } = list;
+    this.listUpsertFetch.run(type, id, name, thumbnailUrl, owner?.id ?? null, owner?.name ?? null, owner?.iconUrl ?? null, now, latestItemAt);
+  }
+
   applyFullFetch(result: FullFetchResult): void {
-    const { type, id, name, now, latestItemAt, videos, items } = result;
+    const { type, id, now, videos, items } = result;
     this.tx(() => {
       // どのアカウントの登録もない一覧には何も書かない。
       if (this.subForList.get(type, id) === undefined) return;
-      this.listUpsertFetch.run(type, id, name, now, latestItemAt);
+      this.upsertList(result);
       const firstSeen = new Map<string, number>();
       for (const row of this.itemFirstSeen.all(type, id) as Row[]) firstSeen.set(String(row.video_id), Number(row.first_seen_at));
       for (const v of videos) this.videoUpsert.run(v.id, v.title, v.duration, v.registeredAt, v.thumbnailUrl, now);
@@ -478,7 +580,7 @@ export class Db {
   }
 
   applyUserFetch(result: UserFetchResult): void {
-    const { id, name, now, videos, newVideoIds } = result;
+    const { id, owner, now, videos, newVideoIds } = result;
     this.tx(() => {
       // どのアカウントの登録もない一覧には何も書かない。
       if (this.subForList.get("user", id) === undefined) return;
@@ -504,7 +606,7 @@ export class Db {
         latestItemAt = rows.length === 0 ? null : rows[0].registeredAt;
       }
       // 一覧の行は list_items（外部キー）より先に作る。
-      this.listUpsertFetch.run("user", id, name, now, latestItemAt);
+      this.upsertList({ type: "user", id, name: owner.name, thumbnailUrl: null, owner, now, latestItemAt });
       for (const videoId of newVideoIds) this.itemIns.run("user", id, videoId, 0, null, now);
       if (rows !== null) rows.forEach((row, i) => this.itemSetPos.run(i, "user", id, row.videoId));
       this.baselineSet.run(now, "user", id);
@@ -538,6 +640,7 @@ export class Db {
     return {
       videoId: String(row.video_id),
       title: String(row.title),
+      thumbnailUrl: strOrNull(row.thumbnail_url),
       at: Number(row.at),
       source: String(row.source) as View["source"],
     };
@@ -595,14 +698,34 @@ export class Db {
     this.watchedDel.run(account, videoId);
   }
 
+  removeWatchedMany(account: string, videoIds: string[]): void {
+    this.tx(() => {
+      for (const videoId of videoIds) this.watchedDel.run(account, videoId);
+    });
+  }
+
   // 履歴を足し、その動画を視聴済みにする。同じ videoId と at の組は重ねない。
+  // 足したあとに設定の件数と期間で古いものを消す（視聴済みは消さない）。
   addViews(account: string, views: View[]): void {
     this.tx(() => {
       for (const view of views) {
-        this.viewIns.run(account, view.videoId, view.at, view.title, view.source);
+        this.viewIns.run(account, view.videoId, view.at, view.title, view.thumbnailUrl, view.source);
         this.watchedIns.run(account, view.videoId, view.at);
       }
+      this.pruneViewsTx(account);
     });
+  }
+
+  // 設定の件数と期間を超えた古い履歴を消す（`at` の新しい順。`NULL` の条件は無制限）。
+  // 視聴済みは別表のまま残る。トランザクションは呼び出し側で張る。
+  private pruneViewsTx(account: string): void {
+    const { viewsMaxCount, viewsMaxDays } = this.getSettings(account);
+    if (viewsMaxDays !== null) this.viewsDelOlderThan.run(account, Date.now() - viewsMaxDays * 86_400_000);
+    if (viewsMaxCount !== null) this.viewsDelBeyond.run(account, viewsMaxCount);
+  }
+
+  pruneViews(account: string): void {
+    this.tx(() => this.pruneViewsTx(account));
   }
 
   listViews(account: string, before: number | null, limit: number): View[] {
@@ -634,7 +757,15 @@ export class Db {
   applyImport(account: string, data: ExportData): ImportResult {
     const result: ImportResult = { subscriptions: 0, watched: 0, views: 0, added: [] };
     this.tx(() => {
-      this.settingsSet.run(account, data.settings.defaultIntervalSec, data.settings.staleDays);
+      // `viewsMaxCount`・`viewsMaxDays` を持たないファイルはその 2 つを今の値のままにする。
+      const current = this.getSettings(account);
+      this.settingsSet.run(
+        account,
+        data.settings.defaultIntervalSec,
+        data.settings.staleDays,
+        data.settings.viewsMaxCount === undefined ? current.viewsMaxCount : data.settings.viewsMaxCount,
+        data.settings.viewsMaxDays === undefined ? current.viewsMaxDays : data.settings.viewsMaxDays,
+      );
       for (const sub of data.subscriptions) {
         if (this.subExists.get(account, sub.type, sub.id) === undefined) {
           this.subIns.run(account, sub.type, sub.id, sub.includeExisting ? 1 : 0, sub.enabled ? 1 : 0, sub.intervalSec, sub.createdAt);
@@ -653,9 +784,10 @@ export class Db {
         this.watchedIns.run(account, w.videoId, w.at);
       }
       for (const v of data.views) {
-        const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.source);
+        const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.thumbnailUrl, v.source);
         if (Number(run.changes) > 0) result.views += 1;
       }
+      this.pruneViewsTx(account);
       this.recomputeAllNextFetch();
     });
     return result;
@@ -666,7 +798,7 @@ export class Db {
       this.subDelAccount.run(account);
       this.watchedDelAccount.run(account);
       this.viewsDelAccount.run(account);
-      this.settingsSet.run(account, DEFAULT_SETTINGS.defaultIntervalSec, DEFAULT_SETTINGS.staleDays);
+      this.setSettings(account, DEFAULT_SETTINGS);
       this.listsDelOrphans.run();
     });
   }
@@ -679,10 +811,10 @@ export function openDb(path: string): Db {
     "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;",
   );
   const version = Number((db.prepare("PRAGMA user_version").get() as Row).user_version);
-  if (version < 1) {
+  for (let next = version + 1; next <= MIGRATIONS.length; next++) {
     transact(db, () => {
-      db.exec(DDL);
-      db.exec("PRAGMA user_version = 1");
+      db.exec(MIGRATIONS[next - 1]);
+      db.exec(`PRAGMA user_version = ${next}`);
     });
   }
   const store = new Db(db);

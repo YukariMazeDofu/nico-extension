@@ -1,8 +1,8 @@
 // 一覧の取得。取得は 1 つずつ行う。待ち行列は「今すぐ取得」を先にする。
 import type { Db } from "./db.ts";
-import { fetchMylist, fetchSeries, fetchUserName, fetchUserVideosPage, MAX_PAGES, NicoError } from "./nico.ts";
+import { fetchMylist, fetchSeries, fetchUser, fetchUserVideosPage, MAX_PAGES, NicoError } from "./nico.ts";
 import type { NicoVideo } from "./nico.ts";
-import type { ListKey, ListType } from "./types.ts";
+import type { ListKey, ListOwner, ListType } from "./types.ts";
 
 export type FetchOutcome = { ok: true } | { ok: false; status: number; code: string };
 
@@ -105,6 +105,8 @@ export class Fetcher {
           type: job.type,
           id: job.id,
           name: list.name,
+          thumbnailUrl: list.thumbnailUrl,
+          owner: list.owner,
           now: Date.now(),
           latestItemAt: latest > 0 ? latest : null,
           videos: list.items.map((item) => item.video),
@@ -115,11 +117,11 @@ export class Fetcher {
 
       // ユーザーの投稿動画。最初ですべてのページ、それ以降は新しい順に、一覧にある動画を含むページまで。
       const first = !this.db.hasFetched("user", job.id);
-      let name = job.id;
+      let owner: ListOwner = { id: job.id, name: job.id, iconUrl: null };
       try {
-        name = await fetchUserName(job.id);
+        owner = await fetchUser(job.id);
       } catch {
-        // 名前が取れないユーザーは ID を名前にする
+        // 名前が取れないユーザーは ID を名前にし、アイコンを持たない
       }
       const known = first ? new Set<string>() : this.db.videoIdsInList("user", job.id);
       const videosById = new Map<string, NicoVideo>();
@@ -139,7 +141,7 @@ export class Fetcher {
         if (collected >= total) break;
       }
       if (generation !== this.generation) return { ok: false, status: 502, code: "WIPED" };
-      this.db.applyUserFetch({ id: job.id, name, now: Date.now(), videos: [...videosById.values()], newVideoIds: [...newVideoIds] });
+      this.db.applyUserFetch({ id: job.id, owner, now: Date.now(), videos: [...videosById.values()], newVideoIds: [...newVideoIds] });
       return { ok: true };
     } catch (e) {
       const outcome = failed(e);

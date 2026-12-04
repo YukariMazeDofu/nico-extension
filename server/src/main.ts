@@ -38,7 +38,7 @@ app.get("/healthz", (c) => {
 // `/api` の応答は 1 KiB を超えたら圧縮して返す。
 app.use("/api/*", compress());
 app.route("/api", createApi(db, fetcher, { minIntervalSec: config.minIntervalSec }));
-app.route("/", createWebui());
+app.route("/", createWebui(db));
 
 serve({ fetch: app.fetch, port: config.port });
 console.log(`listening port=${config.port} db=${config.dbPath}`);

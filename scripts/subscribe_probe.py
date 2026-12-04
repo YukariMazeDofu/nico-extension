@@ -80,6 +80,20 @@ def view_of(views, video_id: str):
     return next((v for v in views if v["videoId"] == video_id), None)
 
 
+async def watch_thumbnail(page, video_id: str):
+    """watch データの `video.thumbnail` の `middle` と `normal` を読む（`docs/spec/niconico/watch-page.md` の取り方）。"""
+    return await page.evaluate(
+        """async (id) => {
+            const res = await fetch(`https://www.nicovideo.jp/watch/${id}`, { credentials: 'include' });
+            const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+            const content = doc.querySelector('meta[name="server-response"]')?.getAttribute('content');
+            const thumbnail = (content ? JSON.parse(content) : null)?.data?.response?.$watchV4?.data?.video?.thumbnail;
+            return { middle: thumbnail?.middle ?? null, normal: thumbnail?.normal ?? null };
+        }""",
+        video_id,
+    )
+
+
 def watched_in_db(db: str, video_id: str) -> bool:
     conn = sqlite3.connect(db, timeout=15)
     try:
@@ -259,6 +273,16 @@ async def main(a) -> None:
 
             entry = await await_until(lambda: view_of(views(), a.video_id), 60)
             check("直接開いた動画が履歴に入る", bool(entry) and entry["source"] == "extension" and bool(entry["title"]), f"({entry})")
+
+            thumb = await watch_thumbnail(page, a.video_id)
+            check(
+                "履歴の thumbnailUrl が watch データの video.thumbnail.normal（middle が null）",
+                thumb["middle"] is None
+                and bool(thumb["normal"])
+                and bool(entry)
+                and entry.get("thumbnailUrl") == thumb["normal"],
+                f"(middle={thumb['middle']} normal={thumb['normal']} thumbnailUrl={entry and entry.get('thumbnailUrl')})",
+            )
             entry = await await_until(lambda: view_of(views(), LINK_VIDEO), 60)
             check("リンクのクリックで開いた動画が履歴に入る", bool(entry) and entry["source"] == "extension", f"({entry})")
             watched = await await_until(lambda: watched_in_db(server.db, a.video_id) and watched_in_db(server.db, LINK_VIDEO), 30)

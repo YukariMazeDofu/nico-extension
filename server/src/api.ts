@@ -13,7 +13,10 @@ import {
   isRecord,
   isStaleDays,
   isView,
+  isViewsMaxCount,
+  isViewsMaxDays,
   parseExportData,
+  toView,
   VIDEO_ID,
 } from "./transfer.ts";
 import type { ListKey, ListType } from "./types.ts";
@@ -75,6 +78,17 @@ function parseSubscriptionBody(body: unknown, minIntervalSec: number): Subscript
     out.intervalSec = body.intervalSec as number | null;
   }
   return out;
+}
+
+// `{videoIds: string[]}` のボディ。
+function parseVideoIds(body: unknown): string[] {
+  if (!isRecord(body) || !Array.isArray(body.videoIds)) throw new HttpError(400, "videoIds の形が違う");
+  const videoIds: string[] = [];
+  for (const videoId of body.videoIds) {
+    if (typeof videoId !== "string" || !VIDEO_ID.test(videoId)) throw new HttpError(400, "videoIds の形が違う");
+    videoIds.push(videoId);
+  }
+  return videoIds;
 }
 
 export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
@@ -233,14 +247,15 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
   api.post(
     "/watched",
     route(async (c) => {
-      const body = await readBody(c);
-      if (!isRecord(body) || !Array.isArray(body.videoIds)) throw new HttpError(400, "videoIds の形が違う");
-      const videoIds: string[] = [];
-      for (const videoId of body.videoIds) {
-        if (typeof videoId !== "string" || !VIDEO_ID.test(videoId)) throw new HttpError(400, "videoIds の形が違う");
-        videoIds.push(videoId);
-      }
-      db.setWatchedMany(account, videoIds, Date.now());
+      db.setWatchedMany(account, parseVideoIds(await readBody(c)), Date.now());
+      return c.body(null, 204);
+    }),
+  );
+
+  api.delete(
+    "/watched",
+    route(async (c) => {
+      db.removeWatchedMany(account, parseVideoIds(await readBody(c)));
       return c.body(null, 204);
     }),
   );
@@ -251,9 +266,8 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
     route(async (c) => {
       const body = await readBody(c);
       if (!Array.isArray(body)) throw new HttpError(400, "body が View[] でない");
-      const views = body;
-      if (!views.every(isView)) throw new HttpError(400, "View の形が違う");
-      db.addViews(account, views);
+      if (!body.every(isView)) throw new HttpError(400, "View の形が違う");
+      db.addViews(account, body.map(toView));
       return c.body(null, 204);
     }),
   );
@@ -292,8 +306,17 @@ export function createApi(db: Db, fetcher: Fetcher, options: ApiOptions): Hono {
         if (!isStaleDays(body.staleDays)) throw new HttpError(400, "staleDays が違う");
         settings.staleDays = body.staleDays;
       }
+      if ("viewsMaxCount" in body) {
+        if (!isViewsMaxCount(body.viewsMaxCount)) throw new HttpError(400, "viewsMaxCount が違う");
+        settings.viewsMaxCount = body.viewsMaxCount;
+      }
+      if ("viewsMaxDays" in body) {
+        if (!isViewsMaxDays(body.viewsMaxDays)) throw new HttpError(400, "viewsMaxDays が違う");
+        settings.viewsMaxDays = body.viewsMaxDays;
+      }
       db.setSettings(account, settings);
       db.recomputeAllNextFetch();
+      db.pruneViews(account);
       return c.json(settings);
     }),
   );

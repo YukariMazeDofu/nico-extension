@@ -1,5 +1,6 @@
 // Web UI の HTML。`hono/html` のテンプレートで組み立て、画面ごとのパスを返す。
-// 一覧のデータはブラウザが `/api` から読む。静的なファイルは `public/` から配信する。
+// 一覧のデータはブラウザが `/api` から読む。上端のタブの未視聴の件数のバッジには今の件数を入れて返す。
+// 静的なファイルは `public/` から配信する。
 // 本番のビルドでは esbuild の `define` がハッシュ付きのファイル名を `__WEBUI_ASSETS__` に入れる。
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -7,7 +8,9 @@ import { html } from "hono/html";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { INTERVALS, LIST_ID, LIST_TYPES, STALE_DAYS } from "./transfer.ts";
+import { accountId } from "./account.ts";
+import type { Db } from "./db.ts";
+import { INTERVALS, LIST_ID, LIST_TYPES, STALE_DAYS, VIEWS_MAX_COUNTS, VIEWS_MAX_DAYS } from "./transfer.ts";
 
 declare const __WEBUI_ASSETS__: { js: string; css: string };
 
@@ -34,12 +37,12 @@ const screens = [
 ];
 
 // 上端と下端のタブ。アイコンを出すのは下端だけで、未視聴の件数バッジを出すのは上端だけ。
-function nav(cls: "topnav" | "bottomnav", current: string) {
+function nav(cls: "topnav" | "bottomnav", current: string, unwatchedCount: number) {
   const top = cls === "topnav";
   return html`<nav class="${cls}" aria-label="画面">
     ${screens.map(
       (screen) => html`<a href="${screen.href}"${current === screen.key ? html` aria-current="page"` : ""}>${top ? "" : screen.icon}${screen.label}${
-        top && screen.key === "unwatched" ? html`<span class="badge" id="nav-count" hidden></span>` : ""
+        top && screen.key === "unwatched" ? html`<span class="badge" id="nav-count"${unwatchedCount > 0 ? "" : html` hidden`}>${unwatchedCount}</span>` : ""
       }</a>`,
     )}
   </nav>`;
@@ -48,8 +51,19 @@ function nav(cls: "topnav" | "bottomnav", current: string) {
 // 取得の間隔と新着のない期間の `<option>` のラベル。
 const intervalLabel = (sec: number): string => (sec === 604800 ? "1 週間" : sec === 86400 ? "1 日" : `${sec / 3600} 時間`);
 const staleLabel = (days: number): string => (days === 365 ? "1 年" : `${days} 日`);
+const viewsMaxCountLabel = (count: number): string => count.toLocaleString("en-US");
+const viewsMaxDaysLabel = (days: number): string => (days === 7 ? "1 週間" : days === 365 ? "1 年" : `${days} 日`);
 
-function layout(options: { title: string; current: string; nav?: string; mobileTitle: ReturnType<typeof html>; body: ReturnType<typeof html>; dialogs?: ReturnType<typeof html> }) {
+interface PageOptions {
+  title: string;
+  current: string;
+  nav?: string;
+  mobileTitle: ReturnType<typeof html>;
+  body: ReturnType<typeof html>;
+  dialogs?: ReturnType<typeof html>;
+}
+
+function layout(options: PageOptions, unwatchedCount: number) {
   const navKey = options.nav ?? options.current;
   return html`<!doctype html>
 <html lang="ja">
@@ -68,12 +82,12 @@ function layout(options: { title: string; current: string; nav?: string; mobileT
     <header class="apphead">
       <div class="wrap head-pc">
         <a class="brand" href="/">${logoIcon}未視聴リスト</a>
-        ${nav("topnav", navKey)}
+        ${nav("topnav", navKey, unwatchedCount)}
       </div>
       <div class="wrap head-m">${options.mobileTitle}</div>
     </header>
     <main class="wrap">${options.body}</main>
-    ${nav("bottomnav", navKey)}
+    ${nav("bottomnav", navKey, unwatchedCount)}
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>
       <p id="confirm-msg"></p>
@@ -90,13 +104,8 @@ function layout(options: { title: string; current: string; nav?: string; mobileT
 </html>`;
 }
 
-function page(c: Context, options: Parameters<typeof layout>[0]) {
-  c.header("Cache-Control", "no-cache");
-  return c.html(layout(options));
-}
-
-function unwatchedPage(c: Context) {
-  return page(c, {
+function unwatchedPage(): PageOptions {
+  return {
     title: "未視聴",
     current: "unwatched",
     mobileTitle: html`<h1>未視聴 <span class="muted" id="m-unw-count"></span></h1>
@@ -115,11 +124,11 @@ function unwatchedPage(c: Context) {
       <span class="summary" id="unw-summary"></span>
     </div>
     <div id="kinds" class="kinds"></div>`,
-  });
+  };
 }
 
-function subscriptionsPage(c: Context) {
-  return page(c, {
+function subscriptionsPage(): PageOptions {
+  return {
     title: "登録",
     current: "subscriptions",
     mobileTitle: html`<h1>登録</h1>`,
@@ -137,6 +146,18 @@ function subscriptionsPage(c: Context) {
       <div class="toolbar">
         <h2 id="subs-h">登録 <span class="muted" id="subs-count"></span></h2>
         <label class="cklabel"><input class="ck" type="checkbox" id="stale-only" /> <span id="stale-label">新着のない登録だけ</span></label>
+        <label class="sortlabel">並び
+          <select id="sub-sort">
+            <option value="created">登録順</option>
+            <option value="owner">投稿者順</option>
+            <option value="name">名前順</option>
+            <option value="latest">新着順</option>
+          </select>
+        </label>
+        <div role="group" aria-label="並びの向き" class="seg" id="sub-dir">
+          <button type="button" data-dir="asc" aria-pressed="true">昇順</button>
+          <button type="button" data-dir="desc" aria-pressed="false">降順</button>
+        </div>
         <span class="spacer"></span>
         <button type="button" class="btn-outline" id="refresh-all">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path></svg>
@@ -153,11 +174,11 @@ function subscriptionsPage(c: Context) {
       </div>
       <ul id="sub-list" class="card sublist"></ul>
     </section>`,
-  });
+  };
 }
 
-function subscriptionVideosPage(c: Context) {
-  return page(c, {
+function subscriptionVideosPage(): PageOptions {
+  return {
     title: "登録の動画",
     current: "subscription-videos",
     nav: "subscriptions",
@@ -167,6 +188,7 @@ function subscriptionVideosPage(c: Context) {
       登録
     </a>
     <div class="subheadline">
+      <span class="listmedia" id="sv-media" hidden></span>
       <span class="kindbadge" id="sv-kind"></span>
       <h1 id="sv-name"></h1>
       <a class="link" id="sv-ext" href="#" target="_blank" rel="noopener" style="display: inline-flex; align-items: center; gap: 4px; font-size: 13px; flex: none">
@@ -176,17 +198,36 @@ function subscriptionVideosPage(c: Context) {
     </div>
     <div class="toolbar">
       <span class="muted" id="sv-count">未視聴 …</span>
+      <label class="sortlabel" id="sv-sortwrap">並び
+        <select id="sv-sort">
+          <option value="list">一覧の順</option>
+          <option value="posted">投稿日時</option>
+          <option value="added">入れた日時</option>
+        </select>
+      </label>
+      <div role="group" aria-label="並びの向き" class="seg" id="sv-dir">
+        <button type="button" data-dir="asc" aria-pressed="true">昇順</button>
+        <button type="button" data-dir="desc" aria-pressed="false">降順</button>
+      </div>
       <div role="group" aria-label="絞り込み" class="seg" id="sv-filter" style="margin-left: auto">
         <button type="button" data-state="all" aria-pressed="true">すべて</button>
         <button type="button" data-state="unwatched" aria-pressed="false">未視聴</button>
         <button type="button" data-state="watched" aria-pressed="false">視聴済み</button>
       </div>
+      <label class="cklabel" id="sv-selectwrap"><input class="ck" type="checkbox" id="sv-select" /> すべて選ぶ</label>
+    </div>
+    <div class="batchbar" id="sv-batchbar" data-selected="true" hidden>
+      <span id="sv-sel-count" class="strong"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn-outline" id="sv-batch-watched">視聴済みにする</button>
+      <button type="button" class="btn-outline" id="sv-batch-unwatched">未視聴に戻す</button>
     </div>
     <p class="missing" id="sv-missing" hidden>登録されていません。<a class="link" href="/subscriptions">登録</a>へ。</p>
     <div class="tablewrap card">
       <table class="tbl" id="sv-table">
         <thead>
           <tr>
+            <th scope="col" style="width: 36px"><span class="sr-only">選ぶ</span></th>
             <th scope="col" style="width: 150px">状態</th>
             <th scope="col" style="width: 120px"><span class="sr-only">サムネイル</span></th>
             <th scope="col">タイトル</th>
@@ -197,20 +238,20 @@ function subscriptionVideosPage(c: Context) {
         <tbody id="sv-body"></tbody>
       </table>
     </div>`,
-  });
+  };
 }
 
-function historyPage(c: Context) {
-  return page(c, {
+function historyPage(): PageOptions {
+  return {
     title: "履歴",
     current: "history",
     mobileTitle: html`<h1>履歴</h1>`,
     body: html`<div id="hist" class="hist"></div>`,
-  });
+  };
 }
 
-function settingsPage(c: Context) {
-  return page(c, {
+function settingsPage(): PageOptions {
+  return {
     title: "設定",
     current: "settings",
     mobileTitle: html`<h1>設定</h1>`,
@@ -225,6 +266,19 @@ function settingsPage(c: Context) {
         <select id="set-stale">${STALE_DAYS.map((days) => html`<option value="${days}">${staleLabel(days)}</option>`)}</select>
       </label>
       <p class="small">取得の間隔は登録ごとにも決められます。「既定」の登録はここに従います。</p>
+    </section>
+
+    <section class="card setsection">
+      <h2>履歴</h2>
+      <label class="setrow">
+        履歴に残す件数
+        <select id="set-views-max-count">${VIEWS_MAX_COUNTS.map((count) => html`<option value="${count}">${viewsMaxCountLabel(count)}</option>`)}<option value="">無制限</option></select>
+      </label>
+      <label class="setrow">
+        履歴に残す期間
+        <select id="set-views-max-days">${VIEWS_MAX_DAYS.map((days) => html`<option value="${days}">${viewsMaxDaysLabel(days)}</option>`)}<option value="">無制限</option></select>
+      </label>
+      <p class="small">件数と期間を超えた古い履歴から消えます。履歴が消えても、視聴済みは残ります。</p>
     </section>
 
     <section class="card setsection">
@@ -257,24 +311,29 @@ function settingsPage(c: Context) {
         </div>
       </form>
     </dialog>`,
-  });
+  };
 }
 
 const HASHED_ASSET = /^\/app\.[0-9a-f]{8,}\.(?:js|css)$/;
 
-export function createWebui(): Hono {
+export function createWebui(db: Db): Hono {
   const webui = new Hono();
+  const account = accountId();
+  const page = (c: Context, options: PageOptions) => {
+    c.header("Cache-Control", "no-cache");
+    return c.html(layout(options, db.unwatchedTotal(account)));
+  };
 
-  webui.get("/", unwatchedPage);
-  webui.get("/subscriptions", subscriptionsPage);
+  webui.get("/", (c) => page(c, unwatchedPage()));
+  webui.get("/subscriptions", (c) => page(c, subscriptionsPage()));
   webui.get("/subscriptions/:type/:id", (c) => {
     const type = c.req.param("type") ?? "";
     const id = c.req.param("id") ?? "";
     if (!LIST_TYPES.includes(type) || !LIST_ID.test(id)) return c.notFound();
-    return subscriptionVideosPage(c);
+    return page(c, subscriptionVideosPage());
   });
-  webui.get("/history", historyPage);
-  webui.get("/settings", settingsPage);
+  webui.get("/history", (c) => page(c, historyPage()));
+  webui.get("/settings", (c) => page(c, settingsPage()));
 
   // 静的なファイル: ハッシュ付きは永遠に、ほかはそのつど確認する。
   webui.get(

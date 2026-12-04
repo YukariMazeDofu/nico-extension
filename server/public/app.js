@@ -16,6 +16,10 @@ const INTERVAL_OPTIONS = [
 ];
 const COLLAPSED_KEY = "nicolist.collapsed";
 const ORDER_KEY = "nicolist.order";
+const SUB_ORDER_KEY = "nicolist.suborder";
+const SV_ORDER_KEY = "nicolist.videosorder";
+const SUB_ORDER_FIELDS = ["created", "owner", "name", "latest"];
+const SV_ORDER_FIELDS = ["list", "posted", "added"];
 const GROUP_LIMIT = 10;
 
 const ICONS = {
@@ -34,7 +38,11 @@ function el(tag, props = {}, children = []) {
     if (value === undefined || value === null || value === false) continue;
     if (key === "text") node.textContent = String(value);
     else if (key === "html") node.innerHTML = String(value);
-    else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key === "dataset")
+      for (const [dataKey, dataValue] of Object.entries(value)) {
+        if (dataValue === undefined || dataValue === null || dataValue === false) continue;
+        node.dataset[dataKey] = String(dataValue);
+      }
     else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
     else if (value === true) node.setAttribute(key, "");
     else node.setAttribute(key, String(value));
@@ -70,6 +78,42 @@ const store = {
     }
   },
 };
+
+// ブラウザに残す並び（項目と向き）。値が違えば既定にする。
+function loadOrder(key, fields, fallback) {
+  const value = store.get(key, null);
+  if (value === null || typeof value !== "object") return { ...fallback };
+  return {
+    field: fields.includes(value.field) ? value.field : fallback.field,
+    dir: value.dir === "desc" ? "desc" : "asc",
+  };
+}
+
+// `data-<attr>` が `value` に等しいボタンだけを aria-pressed=true にする。
+function setPressed(root, attr, value) {
+  for (const button of root.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset[attr] === value));
+}
+
+// 並びの選択と昇順・降順のボタンを `order`（その場で読み書きし、`key` でブラウザに残す）に配線する。
+// 選択の初めの表示は `initialField`。変えたら `onChange` で描き直す。
+function wireOrder(key, select, dirRoot, order, initialField, onChange) {
+  select.addEventListener("change", () => {
+    order.field = select.value;
+    store.set(key, order);
+    onChange();
+  });
+  for (const button of dirRoot.querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      if (order.dir === button.dataset.dir) return;
+      order.dir = button.dataset.dir;
+      store.set(key, order);
+      setPressed(dirRoot, "dir", order.dir);
+      onChange();
+    });
+  }
+  select.value = initialField;
+  setPressed(dirRoot, "dir", order.dir);
+}
 
 async function api(path, options = {}) {
   const res = await fetch(path, options);
@@ -185,26 +229,24 @@ document.addEventListener("auxclick", (event) => {
   if (link) sendView(link);
 });
 
+// 履歴を送る。サムネイルの URL はその行のものがあれば入れる。
 function sendView(link) {
-  jsend("POST", "/api/views", [
-    { videoId: link.dataset.vid, title: link.dataset.title, at: Date.now(), source: "webui" },
-  ]).catch(() => {});
+  const view = { videoId: link.dataset.vid, title: link.dataset.title, at: Date.now(), source: "webui" };
+  if (link.dataset.thumb) view.thumbnailUrl = link.dataset.thumb;
+  jsend("POST", "/api/views", [view]).catch(() => {});
   document.dispatchEvent(new CustomEvent("watched", { detail: { videoId: link.dataset.vid } }));
 }
 
-document.addEventListener("watched", (event) => {
-  for (const row of document.querySelectorAll(`.svrow[data-vid="${CSS.escape(event.detail.videoId)}"]`)) {
-    row.dataset.watched = "true";
-    row.querySelector(".statebtn")?.setAttribute("aria-pressed", "true");
-  }
-});
-
 /* 共通 */
 
+// 未視聴の件数のバッジ。サーバーが HTML に今の件数を入れて返す。件数が変わったときだけ書き換える。
+const badgeEl = document.getElementById("nav-count");
+
 function setBadge(total) {
-  const badge = document.getElementById("nav-count");
-  badge.hidden = total <= 0;
-  badge.textContent = String(total);
+  const text = String(total);
+  if (badgeEl.textContent === text) return;
+  badgeEl.hidden = total <= 0;
+  badgeEl.textContent = text;
 }
 
 async function updateBadge() {
@@ -216,11 +258,11 @@ async function updateBadge() {
   }
 }
 
-// 視聴ページのリンク。押すと履歴を送るための data 属性を付ける。
+// 視聴ページのリンク。押すと履歴を送るための data 属性（動画 ID・タイトル・行のサムネイルの URL）を付ける。
 function videoLink(video, cls, props = {}, children = []) {
   return el(
     "a",
-    { class: cls, href: watchUrl(video.id), target: "_blank", rel: "noopener", dataset: { vid: video.id, title: video.title }, ...props },
+    { class: cls, href: watchUrl(video.id), target: "_blank", rel: "noopener", dataset: { vid: video.id, title: video.title, thumb: video.thumbnailUrl }, ...props },
     children,
   );
 }
@@ -232,6 +274,30 @@ function videoThumb(video, cls) {
   ]);
 }
 
+// 16:9 の一覧のサムネイル。ユーザーの投稿動画は持たない。URL がなければ空の span が代わりの枠になる。
+function listThumb(sub) {
+  if (sub.type === "user") return null;
+  return el("span", { class: "listthumb", "aria-hidden": "true" }, [
+    sub.thumbnailUrl ? el("img", { src: sub.thumbnailUrl, alt: "", loading: "lazy" }) : null,
+  ]);
+}
+
+// 丸いアイコンと投稿者の名前。ユーザーの投稿動画はアイコンだけ。投稿者がなければ何も出さない。
+function ownerChip(sub) {
+  if (!sub.owner) return null;
+  return el("span", { class: "owner" }, [
+    sub.owner.iconUrl
+      ? el("img", { class: "ownericon", src: sub.owner.iconUrl, alt: "", loading: "lazy" })
+      : el("span", { class: "ownericon", "aria-hidden": "true" }),
+    sub.type === "user" ? null : el("span", { class: "ownername", text: sub.owner.name }),
+  ]);
+}
+
+// 一覧のサムネイルと投稿者の node。見出し・登録の行・登録の動画の上端に並べる。
+function listMediaNodes(sub) {
+  return [listThumb(sub), ownerChip(sub)].filter((node) => node !== null);
+}
+
 /* 未視聴 */
 
 function createUnwatched() {
@@ -239,6 +305,7 @@ function createUnwatched() {
   const summaryEl = document.getElementById("unw-summary");
   const countEl = document.getElementById("m-unw-count");
   const orderSelect = document.getElementById("order-m");
+  const orderSeg = document.getElementById("order-seg");
   let groups = [];
   let order = store.get(ORDER_KEY, "new") === "old" ? "old" : "new";
   let collapsed = store.get(COLLAPSED_KEY, {});
@@ -246,9 +313,7 @@ function createUnwatched() {
   let last = "";
 
   function applyOrder() {
-    for (const button of document.querySelectorAll("#order-seg button")) {
-      button.setAttribute("aria-pressed", String(button.dataset.order === order));
-    }
+    setPressed(orderSeg, "order", order);
     orderSelect.value = order;
   }
 
@@ -334,6 +399,7 @@ function createUnwatched() {
           },
           [
             icon("chev", "chev"),
+            ...listMediaNodes(sub),
             el("span", { class: "gname", text: name }),
             el("span", { class: "badge gcount", text: String(group.videos.length) }),
           ],
@@ -395,7 +461,7 @@ function createUnwatched() {
     render();
   }
 
-  for (const button of document.querySelectorAll("#order-seg button")) {
+  for (const button of orderSeg.querySelectorAll("button")) {
     button.addEventListener("click", () => setOrder(button.dataset.order));
   }
   orderSelect.addEventListener("change", () => setOrder(orderSelect.value));
@@ -422,18 +488,44 @@ function createSubscriptions() {
   const batchEnable = document.getElementById("batch-enable");
   const batchDisable = document.getElementById("batch-disable");
   const batchDelete = document.getElementById("batch-delete");
+  const sortSelect = document.getElementById("sub-sort");
+  const dirEl = document.getElementById("sub-dir");
 
   let subs = [];
   let settings = { defaultIntervalSec: 3600, staleDays: 180 };
+  const order = loadOrder(SUB_ORDER_KEY, SUB_ORDER_FIELDS, { field: "created", dir: "asc" });
   const selected = new Set();
   let last = "";
 
   const keyOf = (sub) => `${sub.type}:${sub.id}`;
 
+  // 並びの項目ごとの値。値のない登録は null。
+  const SUB_VALUE = {
+    created: (sub) => sub.createdAt,
+    latest: (sub) => sub.latestItemAt,
+    owner: (sub) => (sub.owner === null ? null : sub.owner.name),
+    name: displayName,
+  };
+
+  // 項目の値と向きで並べる。値のない登録は向きによらず末尾、文字列は `localeCompare(…, 'ja')`、数は引き算、同値は名前の昇順。
+  function sortSubs(list) {
+    const { field, dir } = order;
+    const value = SUB_VALUE[field];
+    const byName = (a, b) => displayName(a).localeCompare(displayName(b), "ja");
+    const sign = dir === "asc" ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const va = value(a);
+      const vb = value(b);
+      if (va === null || vb === null) return va === vb ? byName(a, b) : va === null ? 1 : -1;
+      const cmp = typeof va === "number" ? va - vb : va.localeCompare(vb, "ja");
+      return cmp !== 0 ? sign * cmp : byName(a, b);
+    });
+  }
+
   function shownSubs() {
-    if (!staleOnly.checked) return subs;
+    if (!staleOnly.checked) return sortSubs(subs);
     const cutoff = Date.now() - settings.staleDays * 86400000;
-    return subs.filter((sub) => sub.latestItemAt !== null && sub.latestItemAt < cutoff);
+    return sortSubs(subs.filter((sub) => sub.latestItemAt !== null && sub.latestItemAt < cutoff));
   }
 
   function intervalSelect(sub) {
@@ -466,6 +558,8 @@ function createSubscriptions() {
     const key = keyOf(sub);
     const isSelected = selected.has(key);
     const name = displayName(sub);
+    // 名前（「登録の動画」へのリンク）。ユーザーの投稿動画は投稿者のアイコンの横に置く。
+    const nameLink = el("a", { class: "subname", href: `/subscriptions/${sub.type}/${sub.id}`, text: name });
     const row = el("div", { class: "subrow", dataset: { selected: String(isSelected) } }, [
       el("input", {
         class: "ck sub-check",
@@ -479,11 +573,13 @@ function createSubscriptions() {
           updateBatchBar();
         },
       }),
+      listThumb(sub) ?? el("span", { class: "listthumb blank", "aria-hidden": "true" }),
       el("div", { class: "subbody" }, [
         el("div", { class: "subtitlerow" }, [
+          el("span", { class: "ownerslot" }, [ownerChip(sub), sub.type === "user" ? nameLink : null]),
           el("span", { class: "kindbadge", text: KIND_KINDBADGE[sub.type] }),
-          el("a", { class: "subname", href: `/subscriptions/${sub.type}/${sub.id}`, text: name }),
-          el("span", { class: "muted small" }, [
+          sub.type === "user" ? null : nameLink,
+          el("span", { class: "muted small subcount" }, [
             "未視聴 ",
             el("b", { class: "num strong", text: String(sub.unwatchedCount) }),
             ` / ${sub.videoCount}`,
@@ -529,35 +625,36 @@ function createSubscriptions() {
             "登録前の動画も出す",
           ]),
           intervalSelect(sub),
-          el("span", { class: "spacer" }),
-          el(
-            "button",
-            {
-              type: "button",
-              class: "btn-outline",
-              onclick: async (event) => {
-                event.target.closest("button").disabled = true;
-                try {
-                  Object.assign(sub, await api(`/api/subscriptions/${sub.type}/${sub.id}/refresh`, { method: "POST" }));
-                } finally {
-                  render();
-                }
-              },
-            },
-            [icon("refresh"), "今すぐ取得"],
-          ),
-          el("button", {
-            type: "button",
-            class: "btn-flat",
-            text: "登録解除",
-            onclick: async () => {
-              await api(`/api/subscriptions/${sub.type}/${sub.id}`, { method: "DELETE" });
-              subs = subs.filter((s) => s !== sub);
-              selected.delete(key);
-              render();
-            },
-          }),
         ]),
+      ]),
+      el("div", { class: "subactions" }, [
+        el(
+          "button",
+          {
+            type: "button",
+            class: "btn-outline",
+            onclick: async (event) => {
+              event.target.closest("button").disabled = true;
+              try {
+                Object.assign(sub, await api(`/api/subscriptions/${sub.type}/${sub.id}/refresh`, { method: "POST" }));
+              } finally {
+                render();
+              }
+            },
+          },
+          [icon("refresh"), "今すぐ取得"],
+        ),
+        el("button", {
+          type: "button",
+          class: "btn-flat",
+          text: "登録解除",
+          onclick: async () => {
+            await api(`/api/subscriptions/${sub.type}/${sub.id}`, { method: "DELETE" });
+            subs = subs.filter((s) => s !== sub);
+            selected.delete(key);
+            render();
+          },
+        }),
       ]),
     ]);
     return el("li", { class: "subrow-wrap", dataset: { key } }, [row]);
@@ -620,6 +717,8 @@ function createSubscriptions() {
 
   staleOnly.addEventListener("change", render);
 
+  wireOrder(SUB_ORDER_KEY, sortSelect, dirEl, order, order.field, render);
+
   selectAll.addEventListener("change", () => {
     const shown = shownSubs();
     if (selectAll.checked) for (const sub of shown) selected.add(keyOf(sub));
@@ -675,31 +774,127 @@ function createSubscriptionVideos(type, id) {
   const nameEl = document.getElementById("sv-name");
   const mTitleEl = document.getElementById("sv-mtitle");
   const extEl = document.getElementById("sv-ext");
+  const mediaEl = document.getElementById("sv-media");
   const countEl = document.getElementById("sv-count");
   const filterEl = document.getElementById("sv-filter");
+  const selectWrap = document.getElementById("sv-selectwrap");
+  const selectAll = document.getElementById("sv-select");
+  const sortWrap = document.getElementById("sv-sortwrap");
+  const sortSelect = document.getElementById("sv-sort");
+  const dirEl = document.getElementById("sv-dir");
+  const batchBar = document.getElementById("sv-batchbar");
+  const selCount = document.getElementById("sv-sel-count");
+  const batchWatchBtn = document.getElementById("sv-batch-watched");
+  const batchUnwatchBtn = document.getElementById("sv-batch-unwatched");
   const bodyEl = document.getElementById("sv-body");
   const missingEl = document.getElementById("sv-missing");
   const tableEl = document.getElementById("sv-table");
+  // テーブルと上端に並ぶ操作。404 と成功の両方で hidden を一括で書く。
+  const panelEls = [tableEl, countEl, filterEl, selectWrap, sortWrap, dirEl];
 
   let sub = null;
   let videos = [];
   let filter = "all";
+  const order = loadOrder(SV_ORDER_KEY, SV_ORDER_FIELDS, { field: "list", dir: "asc" });
+  const selected = new Set();
   let last = "";
 
+  // 「登録前の動画も出す」がオフで出さない既存の動画。
+  const isExcluded = (video) => video.existing && !sub.includeExisting;
+
+  // 「入れた日時」はマイリストだけ。ほかの登録は一覧の順に読み替える。
+  const orderField = () => (type === "mylist" || order.field !== "added" ? order.field : "list");
+
+  // 未視聴の件数は動画から導く。「対象外」の動画は数えない。
+  const unwatchedTotal = () => videos.filter((video) => !video.watched && !isExcluded(video)).length;
+
   function updateCount() {
-    countEl.replaceChildren("未視聴 ", el("b", { class: "num strong", text: String(sub.unwatchedCount) }), ` / 全 ${sub.videoCount}`);
+    countEl.replaceChildren("未視聴 ", el("b", { class: "num strong", text: String(unwatchedTotal()) }), ` / 全 ${sub.videoCount}`);
   }
 
-  function setRowWatched(row, watched) {
-    row.dataset.watched = String(watched);
-    const button = row.querySelector(".statebtn");
-    button.setAttribute("aria-pressed", String(watched));
-    button.replaceChildren(...(watched ? [icon("checkSmall"), "視聴済み"] : ["未視聴"]));
+  // 今の並びの動画。sort は安定なので、値の同じ動画は一覧の順のまま。
+  function orderedVideos() {
+    const field = orderField();
+    const ordered = [...videos];
+    if (field === "list") return order.dir === "desc" ? ordered.reverse() : ordered;
+    const sign = order.dir === "asc" ? 1 : -1;
+    const value = field === "posted" ? (video) => video.registeredAt : (video) => video.addedAt ?? 0;
+    ordered.sort((a, b) => sign * (value(a) - value(b)));
+    return ordered;
   }
 
-  function rowEl(video) {
-    const excluded = video.existing && !sub.includeExisting;
+  // 絞り込みで表示する動画と、今の並びでの行の添字。「未視聴」は対象でまだ視聴していない動画。
+  function shownVideos(ordered) {
+    const keep =
+      filter === "unwatched"
+        ? (video) => !video.watched && !isExcluded(video)
+        : filter === "watched"
+          ? (video) => video.watched
+          : () => true;
+    const shown = [];
+    ordered.forEach((video, index) => {
+      if (keep(video)) shown.push({ video, index });
+    });
+    return shown;
+  }
+
+  // 今の並びの先頭からその行までの視聴済みでない動画。絞り込みで隠れた行と「対象外」を含む。
+  function upToTargets(ordered, index) {
+    return ordered.slice(0, index + 1).filter((video) => !video.watched);
+  }
+
+  async function markUpTo(index) {
+    const targets = upToTargets(orderedVideos(), index);
+    const ok = await confirmDialog("視聴済みにします？", `${targets.length} 本を視聴済みにします`, "視聴済みにする");
+    if (!ok) return;
+    await sendWatched(targets, true);
+  }
+
+  // 視聴済みの付け外しをローカルに反映して描き直す。
+  function applyWatched(targets, watched) {
+    for (const video of targets) video.watched = watched;
+    render();
+    updateBadge();
+  }
+
+  // 視聴済みのまとめての付け外しを送り、ローカルに反映する。履歴は送らない。
+  async function sendWatched(targets, watched) {
+    await jsend(watched ? "POST" : "DELETE", "/api/watched", { videoIds: targets.map((video) => video.id) });
+    applyWatched(targets, watched);
+  }
+
+  // 選んだ動画をまとめて付け外しする。確認は出さず、履歴は送らない。
+  async function batch(watched) {
+    const targets = videos.filter((video) => selected.has(video.id) && video.watched !== watched);
+    selected.clear();
+    if (targets.length === 0) {
+      render();
+      return;
+    }
+    await sendWatched(targets, watched);
+  }
+
+  async function toggleWatched(video) {
+    await sendWatched([video], !video.watched);
+  }
+
+  function rowEl(video, index) {
+    const isSelected = selected.has(video.id);
+    const excluded = isExcluded(video);
     return el("tr", { class: "svrow", dataset: { vid: video.id, watched: String(video.watched) } }, [
+      el("td", { class: "c-select" }, [
+        el("input", {
+          class: "ck sv-check",
+          type: "checkbox",
+          "aria-label": `${video.title} を選ぶ`,
+          checked: isSelected,
+          onchange: (event) => {
+            if (event.target.checked) selected.add(video.id);
+            else selected.delete(video.id);
+            updateBatchBar(shownVideos(orderedVideos()));
+          },
+        }),
+      ]),
       el("td", { class: "c-state" }, [
         el("div", { class: "stateline" }, [
           el(
@@ -709,19 +904,20 @@ function createSubscriptionVideos(type, id) {
               class: "statebtn",
               "aria-pressed": String(video.watched),
               title: "押して切り替え",
-              onclick: async (event) => {
-                const watched = !video.watched;
-                await api(`/api/watched/${video.id}`, { method: watched ? "PUT" : "DELETE" });
-                video.watched = watched;
-                sub.unwatchedCount += watched ? -1 : 1;
-                setRowWatched(event.target.closest("tr"), watched);
-                updateCount();
-              },
+              onclick: () => toggleWatched(video),
             },
             [video.watched ? icon("checkSmall") : null, video.watched ? "視聴済み" : "未視聴"],
           ),
           excluded ? el("span", { class: "excluded", text: "対象外" }) : null,
         ]),
+        video.watched
+          ? null
+          : el("button", {
+              type: "button",
+              class: "uptobtn",
+              text: "ここまで視聴",
+              onclick: () => markUpTo(index),
+            }),
       ]),
       el("td", { class: "c-thumb" }, [videoThumb(video, "thumb-sm")]),
       el("td", { class: "c-title" }, [videoLink(video, "rowtitle", { text: video.title })]),
@@ -735,13 +931,17 @@ function createSubscriptionVideos(type, id) {
 
   function render() {
     updateCount();
-    bodyEl.replaceChildren(...videos.map(rowEl));
+    const shown = shownVideos(orderedVideos());
+    bodyEl.replaceChildren(...shown.map((entry) => rowEl(entry.video, entry.index)));
+    updateBatchBar(shown);
   }
 
-  async function loadVideos() {
-    videos = await api(`/api/subscriptions/${type}/${id}/videos?state=${filter}`);
-    last = JSON.stringify([sub, videos]);
-    render();
+  // 一括操作のバーと「すべて選ぶ」の状態を書き換える。バーは 0 件で隠れる。
+  function updateBatchBar(shown) {
+    const count = videos.filter((video) => selected.has(video.id)).length;
+    batchBar.hidden = count === 0;
+    selCount.textContent = `${count} 件を選択中`;
+    selectAll.checked = shown.length > 0 && shown.every((entry) => selected.has(entry.video.id));
   }
 
   async function load() {
@@ -751,37 +951,36 @@ function createSubscriptionVideos(type, id) {
     } catch (error) {
       if (error.status === 404) {
         missingEl.hidden = false;
-        tableEl.hidden = true;
-        countEl.hidden = true;
-        filterEl.hidden = true;
+        for (const element of panelEls) element.hidden = true;
+        batchBar.hidden = true;
       }
       return;
     }
-    const nextVideos = await api(`/api/subscriptions/${type}/${id}/videos?state=${filter}`);
+    const nextVideos = await api(`/api/subscriptions/${type}/${id}/videos?state=all`);
     const json = JSON.stringify([nextSub, nextVideos]);
     if (json === last) return;
     last = json;
     sub = nextSub;
     videos = nextVideos;
     missingEl.hidden = true;
-    tableEl.hidden = false;
-    countEl.hidden = false;
-    filterEl.hidden = false;
+    for (const element of panelEls) element.hidden = false;
     kindEl.textContent = KIND_KINDBADGE[type];
     const name = displayName(sub);
     nameEl.textContent = name;
     mTitleEl.textContent = name;
     extEl.href = listUrl(type, sub.id);
+    mediaEl.replaceChildren(...listMediaNodes(sub));
+    mediaEl.hidden = false;
     render();
     updateBadge();
   }
 
+  // 動画のリンクを開いて履歴を送ったら、その行を視聴済みとして扱い、描き直す。
   document.addEventListener("watched", (event) => {
     const video = videos.find((v) => v.id === event.detail.videoId);
     if (video !== undefined && !video.watched) {
       video.watched = true;
-      sub.unwatchedCount = Math.max(0, sub.unwatchedCount - 1);
-      updateCount();
+      render();
     }
   });
 
@@ -789,10 +988,28 @@ function createSubscriptionVideos(type, id) {
     button.addEventListener("click", () => {
       if (filter === button.dataset.state) return;
       filter = button.dataset.state;
-      for (const b of filterEl.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === button));
-      loadVideos();
+      setPressed(filterEl, "state", filter);
+      selected.clear();
+      render();
     });
   }
+
+  selectAll.addEventListener("change", () => {
+    const shown = shownVideos(orderedVideos());
+    for (const { video } of shown) {
+      if (selectAll.checked) selected.add(video.id);
+      else selected.delete(video.id);
+    }
+    for (const row of bodyEl.children) row.querySelector(".sv-check").checked = selected.has(row.dataset.vid);
+    updateBatchBar(shown);
+  });
+
+  batchWatchBtn.addEventListener("click", () => batch(true));
+  batchUnwatchBtn.addEventListener("click", () => batch(false));
+
+  // 残りの並びを選択に出す。「入れた日時」はマイリストだけ。
+  sortSelect.querySelector('option[value="added"]').hidden = type !== "mylist";
+  wireOrder(SV_ORDER_KEY, sortSelect, dirEl, order, orderField(), render);
 
   load();
   return load;
@@ -820,10 +1037,12 @@ function createHistory() {
           el(
             "ul",
             {},
-            items.map((view) =>
-              el("li", { class: "histrow", dataset: { vid: view.videoId } }, [
+            items.map((view) => {
+              const video = { id: view.videoId, title: view.title, thumbnailUrl: view.thumbnailUrl };
+              return el("li", { class: "histrow", dataset: { vid: view.videoId } }, [
+                videoThumb(video, "thumb-sm"),
                 el("div", { class: "histbody" }, [
-                  videoLink({ id: view.videoId, title: view.title }, "vtitle", { text: view.title }),
+                  videoLink(video, "vtitle", { text: view.title }),
                   el("div", { class: "histmeta" }, [
                     el("span", { class: "num", text: fmtClock(view.at) }),
                     el("span", { class: view.source === "extension" ? "chip chip-ext" : "chip", text: view.source === "extension" ? "拡張" : "Web UI" }),
@@ -839,8 +1058,8 @@ function createHistory() {
                     button.disabled = true;
                   },
                 }),
-              ]),
-            ),
+              ]);
+            }),
           ),
         ]),
       ),
@@ -866,6 +1085,8 @@ function createHistory() {
 function createSettings() {
   const intervalEl = document.getElementById("set-interval");
   const staleEl = document.getElementById("set-stale");
+  const viewsMaxCountEl = document.getElementById("set-views-max-count");
+  const viewsMaxDaysEl = document.getElementById("set-views-max-days");
   const importBtn = document.getElementById("import-btn");
   const importFile = document.getElementById("import-file");
   const importMsg = document.getElementById("import-msg");
@@ -876,6 +1097,8 @@ function createSettings() {
   function apply(settings) {
     intervalEl.value = String(settings.defaultIntervalSec);
     staleEl.value = String(settings.staleDays);
+    viewsMaxCountEl.value = settings.viewsMaxCount === null ? "" : String(settings.viewsMaxCount);
+    viewsMaxDaysEl.value = settings.viewsMaxDays === null ? "" : String(settings.viewsMaxDays);
   }
 
   async function load() {
@@ -893,8 +1116,12 @@ function createSettings() {
     apply(next);
   }
 
+  const selectOrNull = (el) => (el.value === "" ? null : Number(el.value));
+
   intervalEl.addEventListener("change", () => patch({ defaultIntervalSec: Number(intervalEl.value) }));
   staleEl.addEventListener("change", () => patch({ staleDays: Number(staleEl.value) }));
+  viewsMaxCountEl.addEventListener("change", () => patch({ viewsMaxCount: selectOrNull(viewsMaxCountEl) }));
+  viewsMaxDaysEl.addEventListener("change", () => patch({ viewsMaxDays: selectOrNull(viewsMaxDaysEl) }));
 
   importBtn.addEventListener("click", () => importFile.click());
 
