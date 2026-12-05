@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from playwright.async_api import async_playwright
 
 SHADOW = "document.querySelector('nico-ext-overlay')?.shadowRoot"
-# 静的な規則で `/nico-ext/watch/` へリダイレクトされる、存在しない動画の URL
+# 静的な規則で `/robots.txt#nico-ext-watch/` へリダイレクトされる、存在しない動画の URL
 RULE_CHECK_URL = "https://www.nicovideo.jp/watch/sm0"
 
 
@@ -29,7 +29,7 @@ async def wait_for_rules(ctx, timeout_ms=30000):
     page = await ctx.new_page()
     for tries in range(1, timeout_ms // 500 + 1):
         await page.goto(f"{RULE_CHECK_URL}?try={tries}", wait_until="commit")
-        if "/nico-ext/watch/" in page.url:
+        if "/robots.txt#nico-ext-watch/" in page.url:
             break
         await page.wait_for_timeout(500)
     else:

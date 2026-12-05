@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""同期サーバーの Web UI を headless Chromium（拡張を読み込まない）で開いて確かめる（未視聴・登録・登録の動画・履歴・設定・レイアウトとテーマ）。
+"""同期サーバーの Web UI を headless Chromium（拡張を読み込まない）で開いて確かめる（未視聴・登録・登録の動画・履歴・ログ・設定・レイアウトとテーマ）。
 一時ディレクトリの DB で `pnpm dev` のサーバーを起動する（`--url` を渡したときは起動せずにその URL を使う）。データの準備は API で行う。
 サーバーへの通信は環境変数 `HTTPS_PROXY` があってもプロキシを通さない。
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/webui_probe.py [--url <URL>]"""
@@ -15,6 +15,7 @@ import shutil
 import sys
 import tempfile
 import time
+from datetime import datetime
 
 from playwright.async_api import async_playwright
 
@@ -26,7 +27,7 @@ SERIES = "series:153335"
 USER73 = "user:73"
 USER29 = "user:29"
 MYLIST = "mylist:2973737"
-PAGE_PATHS = ["/", "/subscriptions", "/history", "/settings"]
+PAGE_PATHS = ["/", "/subscriptions", "/history", "/logs", "/settings"]
 
 
 class WebApi(Api):
@@ -273,6 +274,16 @@ async def probe_subscriptions(page, api: Api, base: str) -> None:
     await page.goto(f"{base}/subscriptions")
     await page.wait_for_selector(".subrow-wrap")
     check("登録の一覧が行を出す", await page.locator(".subrow-wrap").count() == 3)
+
+    # --- 「最後の取得」は登録の fetchedAt の最大 ---
+    latest = max(s["fetchedAt"] for s in subs_of(api).values())
+    last_fetch = await page.locator("#last-fetch").text_content() or ""
+    stamp = datetime.fromtimestamp(latest / 1000).strftime("%Y/%m/%d %H:%M")
+    check(
+        "「最後の取得」の日時が登録の fetchedAt の最大",
+        re.fullmatch(rf"最後の取得 {re.escape(stamp)}（(たった今|\d+ 分前|\d+ 時間前|\d+ 日前)）", last_fetch) is not None,
+        f"({last_fetch})",
+    )
 
     # --- URL の欄での登録 ---
     await page.fill("#url", "https://www.nicovideo.jp/user/29")
@@ -562,6 +573,58 @@ async def probe_history(page, api: Api, base: str, clicked_vid: str, clicked_thu
     )
 
 
+async def probe_marked_link(page, api: Api, base: str) -> None:
+    """`<html>` に `data-nico-ext-views` を付けたページでは、リンクを開くと行は消え、履歴は増えない。"""
+    await page.goto(f"{base}/")
+    await page.wait_for_selector(".vrow")
+    await page.evaluate("document.documentElement.setAttribute('data-nico-ext-views', '')")
+    vid = await page.eval_on_selector(".vrow", "e => e.dataset.vid")
+    views_before = len(api.json("GET", "/api/views?limit=1000")[1])
+    async with page.expect_popup() as popup_info:
+        await page.locator(f'.vrow[data-vid="{vid}"] .vtitle').first.click()
+    await (await popup_info.value).close()
+    gone = await awith(lambda: count_zero(page, f'.vrow[data-vid="{vid}"]'))
+    await asyncio.sleep(2)
+    views_after = api.json("GET", "/api/views?limit=1000")[1]
+    check(
+        "印のあるページでリンクを開くと行は消え、履歴は増えない",
+        bool(gone) and len(views_after) == views_before and not any(v["videoId"] == vid for v in views_after),
+        f"({views_before} -> {len(views_after)})",
+    )
+
+
+async def probe_logs(page, api: Api, base: str) -> None:
+    api.json("PUT", "/api/subscriptions/series/1")
+    api.json("DELETE", "/api/subscriptions/series/1")
+    await page.goto(f"{base}/logs")
+    await page.wait_for_selector(".logrow")
+    status, entries = api.json("GET", "/api/logs?limit=200")
+    rows = await page.eval_on_selector_all(
+        ".logrow",
+        """rs => rs.map(r => [+r.dataset.id, r.querySelector('.logat').textContent,
+          r.querySelector('.loglevel').textContent, r.querySelector('.logmsg').textContent])""",
+    )
+    expected = [
+        [e["id"], datetime.fromtimestamp(e["at"] / 1000).strftime("%Y/%m/%d %H:%M:%S"), e["level"], e["message"]]
+        for e in entries
+    ]
+    check("ログの行の日時・レベル・メッセージが API と一致", status == 200 and bool(rows) and rows == expected, f"({len(rows)} 行)")
+
+    await page.locator('#log-filter [data-level="warn"]').click()
+
+    async def warn_only():
+        levels = await page.eval_on_selector_all(".logrow", "rs => rs.map(r => r.dataset.level)")
+        return bool(levels) and set(levels) <= {"warn", "error"}
+
+    filtered = await awith(warn_only)
+    await page.reload()
+    await page.wait_for_selector(".logrow")
+    kept = await awith(warn_only) and await page.locator('#log-filter [data-level="warn"][aria-pressed="true"]').count() == 1
+    check("「warn 以上」で warn・error の行だけになり、読み直しても残る", bool(filtered) and bool(kept))
+    await page.locator('#log-filter [data-level="debug"]').click()
+    await awith(count_of(page, '.logrow[data-level="info"]'))
+
+
 async def probe_settings(page, api: Api, base: str, tmpdir: str) -> None:
     await page.goto(f"{base}/settings")
     settings = api.json("GET", "/api/settings")[1]
@@ -576,6 +639,13 @@ async def probe_settings(page, api: Api, base: str, tmpdir: str) -> None:
         interval == str(settings["defaultIntervalSec"]) and stale == str(settings["staleDays"])
         and views_count == expected_count and views_days == expected_days,
         f"({interval}, {stale}, {views_count!r}, {views_days!r})",
+    )
+    log_settings = api.json("GET", "/api/log-settings")[1]
+    log_values = [await page.locator(f"#{name}").input_value() for name in ("set-log-level", "set-logs-max-count", "set-logs-max-days")]
+    check(
+        "「ログ」の 3 つの選択が API と一致",
+        log_values == [log_settings["level"], str(log_settings["maxCount"]), str(log_settings["maxDays"])],
+        f"({log_values})",
     )
 
     # --- 書き出したファイルの取り込みの文 ---
@@ -630,6 +700,19 @@ async def probe_settings(page, api: Api, base: str, tmpdir: str) -> None:
         15,
     )
 
+    # --- 「ログ」の 3 つの選択は変えるとすぐに保存する（無制限を含む）---
+    await page.select_option("#set-log-level", "warn")
+    level_saved = wait_until(lambda: api.json("GET", "/api/log-settings")[1]["level"] == "warn", 15)
+    await page.select_option("#set-logs-max-count", "")
+    count_saved = wait_until(lambda: api.json("GET", "/api/log-settings")[1]["maxCount"] is None, 15)
+    await page.select_option("#set-logs-max-days", "90")
+    days_saved = wait_until(lambda: api.json("GET", "/api/log-settings")[1]["maxDays"] == 90, 15)
+    check("「ログ」の 3 つの選択を変えるとすぐに保存する", bool(level_saved) and bool(count_saved) and bool(days_saved))
+    await page.select_option("#set-log-level", "info")
+    await page.select_option("#set-logs-max-count", "10000")
+    await page.select_option("#set-logs-max-days", "30")
+    wait_until(lambda: api.json("GET", "/api/log-settings")[1] == {"level": "info", "maxCount": 10000, "maxDays": 30}, 15)
+
     # --- すべて消すの確認（キャンセル）---
     before = len(subs_of(api))
     await page.click("#wipe-btn")
@@ -672,6 +755,14 @@ async def probe_layout(browser, api: Api, base: str) -> None:
     bottom_hidden = not await page.locator(".bottomnav").is_visible()
     light_bg = await page.evaluate("getComputedStyle(document.body).backgroundColor")
     check("幅 1280px で上端のタブ", top_visible and bottom_hidden)
+    head_height = await page.evaluate("document.querySelector('.head-pc').getBoundingClientRect().height")
+    await page.evaluate("window.scrollTo(0, 600)")
+    scrolled = await page.evaluate("[window.scrollY, document.querySelector('.apphead').getBoundingClientRect().top]")
+    check(
+        "上端のタブは高さ 48px で、スクロールしても上端のヘッダーが画面の上端",
+        head_height == 48 and scrolled[0] > 0 and scrolled[1] == 0,
+        f"(height {head_height}, scrollY {scrolled[0]}, top {scrolled[1]})",
+    )
     check("ライトの背景色", light_bg == "rgb(242, 242, 242)", f"({light_bg})")
 
     manifest_href = await page.locator('link[rel="manifest"]').get_attribute("href")
@@ -757,6 +848,8 @@ async def run(base: str, api: Api, tmpdir: str) -> None:
             await probe_subscriptions(page, api, base)
             await probe_subscription_videos(page, api, base)
             await probe_history(page, api, base, link_vid, link_thumb)
+            await probe_marked_link(page, api, base)
+            await probe_logs(page, api, base)
             await probe_settings(page, api, base, tmpdir)
             await probe_layout(browser, api, base)
         finally:

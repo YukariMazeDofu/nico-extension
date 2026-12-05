@@ -2,6 +2,7 @@
 
 export type ListType = "mylist" | "series" | "user";
 export type ViewSource = "extension" | "webui";
+export type LogLevel = "debug" | "info" | "warn" | "error";
 
 // 一覧の種類と ID。
 export interface ListKey {
@@ -77,6 +78,20 @@ export interface FileSettings {
   staleDays: number;
   viewsMaxCount?: number | null;
   viewsMaxDays?: number | null;
+}
+
+// ログ 1 件。`id` は記録の順の番号。
+export interface LogEntry {
+  id: number;
+  at: number;
+  level: LogLevel;
+  message: string;
+}
+
+export interface LogSettings {
+  level: LogLevel;
+  maxCount: number | null;
+  maxDays: number | null;
 }
 
 export interface ExportSubscription {

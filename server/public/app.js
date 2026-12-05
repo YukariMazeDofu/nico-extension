@@ -18,6 +18,9 @@ const COLLAPSED_KEY = "nicolist.collapsed";
 const ORDER_KEY = "nicolist.order";
 const SUB_ORDER_KEY = "nicolist.suborder";
 const SV_ORDER_KEY = "nicolist.videosorder";
+const LOG_LEVEL_KEY = "nicolist.loglevel";
+const LOG_LEVELS = ["debug", "info", "warn", "error"];
+const LOG_PAGE = 200;
 const SUB_ORDER_FIELDS = ["created", "owner", "name", "latest"];
 const SV_ORDER_FIELDS = ["list", "posted", "added"];
 const GROUP_LIMIT = 10;
@@ -145,6 +148,19 @@ function fmtDateTime(ms) {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function fmtDateTimeSec(ms) {
+  return `${fmtDateTime(ms)}:${pad(new Date(ms).getSeconds())}`;
+}
+
+// 今からの経過。
+function fmtAgo(ms) {
+  const min = Math.floor((Date.now() - ms) / 60000);
+  if (min < 1) return "たった今";
+  if (min < 60) return `${min} 分前`;
+  if (min < 1440) return `${Math.floor(min / 60)} 時間前`;
+  return `${Math.floor(min / 1440)} 日前`;
+}
+
 function fmtDate(ms) {
   const d = new Date(ms);
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
@@ -228,11 +244,13 @@ document.addEventListener("auxclick", (event) => {
   if (link) sendView(link);
 });
 
-// 履歴を送る。サムネイルの URL はその行のものがあれば入れる。
+// `<html>` に `data-nico-ext-views` がなければ履歴を送る。どちらでも視聴済みとして画面に反映する。サムネイルの URL はその行のものがあれば入れる。
 function sendView(link) {
-  const view = { videoId: link.dataset.vid, title: link.dataset.title, at: Date.now(), source: "webui" };
-  if (link.dataset.thumb) view.thumbnailUrl = link.dataset.thumb;
-  jsend("POST", "/api/views", [view]).catch(() => {});
+  if (!document.documentElement.hasAttribute("data-nico-ext-views")) {
+    const view = { videoId: link.dataset.vid, title: link.dataset.title, at: Date.now(), source: "webui" };
+    if (link.dataset.thumb) view.thumbnailUrl = link.dataset.thumb;
+    jsend("POST", "/api/views", [view]).catch(() => {});
+  }
   document.dispatchEvent(new CustomEvent("watched", { detail: { videoId: link.dataset.vid } }));
 }
 
@@ -495,6 +513,7 @@ function createSubscriptions() {
   const urlError = document.getElementById("url-error");
   const submitBtn = form.querySelector("button[type=submit]");
   const refreshAllBtn = document.getElementById("refresh-all");
+  const lastFetchEl = document.getElementById("last-fetch");
   const countEl = document.getElementById("subs-count");
   const staleOnly = document.getElementById("stale-only");
   const staleLabel = document.getElementById("stale-label");
@@ -696,9 +715,17 @@ function createSubscriptions() {
     selectAll.checked = shown.length > 0 && selectedShown.length === shown.length;
   }
 
+  // すべての登録の最後に取得した日時のうち最も新しいものと、その経過。
+  function renderLastFetch(subs) {
+    const fetched = subs.map((sub) => sub.fetchedAt).filter((at) => at !== null);
+    const at = fetched.length === 0 ? null : Math.max(...fetched);
+    lastFetchEl.textContent = at === null ? "最後の取得 —" : `最後の取得 ${fmtDateTime(at)}（${fmtAgo(at)}）`;
+  }
+
   async function load() {
     const next = await Promise.all([api("/api/settings"), api("/api/subscriptions")]);
     const json = JSON.stringify(next);
+    renderLastFetch(next[1]);
     if (json === last) return;
     last = json;
     [settings, subs] = next;
@@ -1097,6 +1124,68 @@ function createHistory() {
   return load;
 }
 
+/* ログ */
+
+function createLogs() {
+  const filterEl = document.getElementById("log-filter");
+  const listEl = document.getElementById("log-list");
+  const moreBtn = document.getElementById("log-more");
+  const stored = store.get(LOG_LEVEL_KEY, "debug");
+  let level = LOG_LEVELS.includes(stored) ? stored : "debug";
+
+  function logRow(entry) {
+    return el("li", { class: "logrow", dataset: { id: entry.id, level: entry.level } }, [
+      el("span", { class: "logat num", text: fmtDateTimeSec(entry.at) }),
+      el("span", { class: `loglevel loglevel-${entry.level}`, text: entry.level }),
+      el("span", { class: "logmsg", text: entry.message }),
+    ]);
+  }
+
+  const query = (params) => `/api/logs?${new URLSearchParams({ level, limit: String(LOG_PAGE), ...params })}`;
+
+  // 新しい順に 200 件を出し直す。
+  async function reset() {
+    const entries = await api(query({}));
+    listEl.replaceChildren(...entries.map(logRow));
+    moreBtn.hidden = entries.length < LOG_PAGE;
+  }
+
+  // 出ているものより新しいログを先頭に足す。200 件を超えて新しいものがあれば出し直す。
+  async function load() {
+    const newest = listEl.firstElementChild?.dataset.id;
+    if (newest === undefined) return reset();
+    const entries = await api(query({ after: newest }));
+    if (entries.length >= LOG_PAGE) return reset();
+    listEl.prepend(...entries.map(logRow));
+  }
+
+  moreBtn.addEventListener("click", async () => {
+    moreBtn.disabled = true;
+    try {
+      const entries = await api(query({ before: listEl.lastElementChild.dataset.id }));
+      listEl.append(...entries.map(logRow));
+      moreBtn.hidden = entries.length < LOG_PAGE;
+    } finally {
+      moreBtn.disabled = false;
+    }
+  });
+
+  for (const button of filterEl.querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      if (level === button.dataset.level) return;
+      level = button.dataset.level;
+      store.set(LOG_LEVEL_KEY, level);
+      setPressed(filterEl, "level", level);
+      reset();
+    });
+  }
+  setPressed(filterEl, "level", level);
+
+  reset();
+  updateBadge();
+  return () => Promise.all([load(), updateBadge()]);
+}
+
 /* 設定 */
 
 function createSettings() {
@@ -1104,41 +1193,60 @@ function createSettings() {
   const staleEl = document.getElementById("set-stale");
   const viewsMaxCountEl = document.getElementById("set-views-max-count");
   const viewsMaxDaysEl = document.getElementById("set-views-max-days");
+  const logLevelEl = document.getElementById("set-log-level");
+  const logsMaxCountEl = document.getElementById("set-logs-max-count");
+  const logsMaxDaysEl = document.getElementById("set-logs-max-days");
   const importBtn = document.getElementById("import-btn");
   const importFile = document.getElementById("import-file");
   const importMsg = document.getElementById("import-msg");
   const wipeBtn = document.getElementById("wipe-btn");
   const wipeDialog = document.getElementById("wipe");
-  let last = "";
+  const valueOrEmpty = (value) => (value === null ? "" : String(value));
+  const selectOrNull = (el) => (el.value === "" ? null : Number(el.value));
 
   function apply(settings) {
     intervalEl.value = String(settings.defaultIntervalSec);
     staleEl.value = String(settings.staleDays);
-    viewsMaxCountEl.value = settings.viewsMaxCount === null ? "" : String(settings.viewsMaxCount);
-    viewsMaxDaysEl.value = settings.viewsMaxDays === null ? "" : String(settings.viewsMaxDays);
+    viewsMaxCountEl.value = valueOrEmpty(settings.viewsMaxCount);
+    viewsMaxDaysEl.value = valueOrEmpty(settings.viewsMaxDays);
   }
+
+  function applyLog(settings) {
+    logLevelEl.value = settings.level;
+    logsMaxCountEl.value = valueOrEmpty(settings.maxCount);
+    logsMaxDaysEl.value = valueOrEmpty(settings.maxDays);
+  }
+
+  // `path` の設定を読み書きする。応答が前と違うときだけ `show` で選択に反映する。
+  function synced(path, show) {
+    let last = "";
+    const reflect = (next) => {
+      const json = JSON.stringify(next);
+      if (json === last) return;
+      last = json;
+      show(next);
+    };
+    return {
+      load: async () => reflect(await api(path)),
+      patch: async (body) => reflect(await jsend("PATCH", path, body)),
+    };
+  }
+
+  const { load: loadSettings, patch } = synced("/api/settings", apply);
+  const { load: loadLogSettings, patch: patchLog } = synced("/api/log-settings", applyLog);
 
   async function load() {
-    const next = await api("/api/settings");
-    const json = JSON.stringify(next);
-    if (json === last) return;
-    last = json;
-    apply(next);
+    await Promise.all([loadSettings(), loadLogSettings()]);
     updateBadge();
   }
-
-  async function patch(body) {
-    const next = await jsend("PATCH", "/api/settings", body);
-    last = JSON.stringify(next);
-    apply(next);
-  }
-
-  const selectOrNull = (el) => (el.value === "" ? null : Number(el.value));
 
   intervalEl.addEventListener("change", () => patch({ defaultIntervalSec: Number(intervalEl.value) }));
   staleEl.addEventListener("change", () => patch({ staleDays: Number(staleEl.value) }));
   viewsMaxCountEl.addEventListener("change", () => patch({ viewsMaxCount: selectOrNull(viewsMaxCountEl) }));
   viewsMaxDaysEl.addEventListener("change", () => patch({ viewsMaxDays: selectOrNull(viewsMaxDaysEl) }));
+  logLevelEl.addEventListener("change", () => patchLog({ level: logLevelEl.value }));
+  logsMaxCountEl.addEventListener("change", () => patchLog({ maxCount: selectOrNull(logsMaxCountEl) }));
+  logsMaxDaysEl.addEventListener("change", () => patchLog({ maxDays: selectOrNull(logsMaxDaysEl) }));
 
   importBtn.addEventListener("click", () => importFile.click());
 
@@ -1180,6 +1288,7 @@ if (screen === "unwatched") reload = createUnwatched();
 else if (screen === "subscriptions") reload = createSubscriptions();
 else if (screen === "subscription-videos") reload = createSubscriptionVideos(...location.pathname.match(/^\/subscriptions\/(mylist|series|user)\/([^/]+)/).slice(1));
 else if (screen === "history") reload = createHistory();
+else if (screen === "logs") reload = createLogs();
 else if (screen === "settings") reload = createSettings();
 
 function silentReload() {

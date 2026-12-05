@@ -4,7 +4,7 @@
 # ///
 """拡張を読み込んだ headless Chromium で、`/watch/{id}` を直接開いたときの動作を確かめる。
 新しいタブ・ページ内の遷移・外部ページからの遷移・Ctrl+クリックで開いたときに自作プレイヤーで再生されること、
-アドレスバーの URL、再読み込み、閉じたときの戻り先、「公式で開く」を順に試す。
+アドレスバーの URL、サーバーに要求した文書のパス、再読み込み、閉じたときの戻り先、「公式で開く」を順に試す。
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/direct_probe.py .output/chrome-mv3 <video_id>"""
 import argparse
 import asyncio
@@ -12,9 +12,11 @@ import asyncio
 from probe_common import SHADOW, launch
 
 TOP = "https://www.nicovideo.jp/"
+# `doc` はサーバーに要求した文書のパス（直接開いたときは `/robots.txt`）
 STATE = f"""() => {{ const v = {SHADOW}?.querySelector('video');
-    return {{url: location.href, title: document.title, overlay: !!v, t: v ? +v.currentTime.toFixed(1) : null,
-      officialVideo: !!document.querySelector('video')}}; }}"""
+    const nav = performance.getEntriesByType('navigation')[0];
+    return {{url: location.href, doc: nav && new URL(nav.name).pathname, title: document.title, overlay: !!v,
+      t: v ? +v.currentTime.toFixed(1) : null, officialVideo: !!document.querySelector('video')}}; }}"""
 
 
 async def state(page, wait=4000):

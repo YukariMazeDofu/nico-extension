@@ -1,6 +1,7 @@
 import './style.css';
-import { fromSecOf, watchIdFromAnchor, watchIdFromDirectPath } from '@/lib/nico/link';
+import { directWatchOf, fromSecOf, watchIdFromAnchor } from '@/lib/nico/link';
 import { officialWatchUrl, watchPath, watchUrl } from '@/lib/nico/urls';
+import { isSyncServerOrigin } from '@/lib/sync/client';
 import { mountPlayerUi, type PlayerUi } from './controls';
 import { el, iconButton } from './dom';
 import { icon } from './icons';
@@ -15,6 +16,12 @@ function leave() {
   window.addEventListener('beforeunload', () => (leaving = true), { once: true });
   if (history.length > 1) history.back();
   setTimeout(() => leaving || location.replace('/'), history.length > 1 ? LEAVE_FALLBACK_MS : 0);
+}
+
+/** 直接開いたタブを閉じる。同期サーバーの Web UI から開いたタブ（履歴が 1 つ）はタブを閉じ、それ以外は `leave()` */
+async function leaveDirect() {
+  if (history.length === 1 && (await isSyncServerOrigin(document.referrer))) window.close();
+  else leave();
 }
 
 const isPlainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
@@ -35,7 +42,7 @@ export default defineContentScript({
     let close: (() => void) | undefined;
     let playerUi: PlayerUi | undefined;
     // `/watch/{id}` を直接開いたときは、リダイレクト先のページで開いて閉じたらページを離れる
-    const directId = watchIdFromDirectPath(location.pathname);
+    const direct = directWatchOf(location);
 
     const open = async (videoId: string, href?: string) => {
       close?.();
@@ -59,7 +66,7 @@ export default defineContentScript({
           official.append(icon('external'), '公式で開く');
           official.title = '公式プレイヤーで開く';
           official.addEventListener('click', () => {
-            if (directId) location.replace(officialWatchUrl(videoId));
+            if (direct) location.replace(officialWatchUrl(videoId));
             else location.assign(officialWatchUrl(videoId));
           });
           container.append(backdrop);
@@ -70,7 +77,7 @@ export default defineContentScript({
             const id = a && watchIdFromAnchor(a);
             if (!id) return;
             e.preventDefault();
-            if (directId) location.assign(a.href);
+            if (direct) location.assign(a.href);
             else open(id, a.href);
           });
           const { signal } = controller;
@@ -83,8 +90,9 @@ export default defineContentScript({
         },
       });
       ui.mount();
-      if (directId) {
-        close = leave;
+      if (direct) {
+        close = leaveDirect;
+        document.title = 'ニコニコ動画';
         playerUi?.context.then((c) => (document.title = `${c.data.title} - ニコニコ動画`), () => {});
         return;
       }
@@ -96,9 +104,9 @@ export default defineContentScript({
       };
     };
 
-    if (directId) {
-      history.replaceState(history.state, '', `${watchPath(directId)}${location.search}${location.hash}`);
-      open(directId);
+    if (direct) {
+      history.replaceState(history.state, '', `${watchPath(direct.videoId)}${direct.search}`);
+      open(direct.videoId);
     }
 
     ctx.addEventListener(

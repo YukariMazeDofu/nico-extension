@@ -18,6 +18,8 @@
   --on-danger-l: #fff;
   --done-l: #1f7a3d;
   --done-fill-l: #1f7a3d14;
+  --warn-l: #9a5b00;
+  --warn-fill-l: #e6a1001f;
   --bg-d: #0d0d0d;
   --surface-d: #252525;
   --fg-d: #f2f2f2;
@@ -36,6 +38,8 @@
   --on-danger-d: #1a1a1a;
   --done-d: #6fcf8f;
   --done-fill-d: #6fcf8f1f;
+  --warn-d: #ffc266;
+  --warn-fill-d: #ffc2661f;
 
   --bg: light-dark(var(--bg-l), var(--bg-d));
   --surface: light-dark(var(--surface-l), var(--surface-d));
@@ -55,6 +59,8 @@
   --on-danger: light-dark(var(--on-danger-l), var(--on-danger-d));
   --done: light-dark(var(--done-l), var(--done-d));
   --done-fill: light-dark(var(--done-fill-l), var(--done-fill-d));
+  --warn: light-dark(var(--warn-l), var(--warn-d));
+  --warn-fill: light-dark(var(--warn-fill-l), var(--warn-fill-d));
 
   --num: "Avenir Next", Arial, sans-serif;
 
@@ -151,9 +157,12 @@ main {
   display: none !important;
 }
 
-/* ヘッダーと画面の切り替え（720px を境に上端と下端を切り替える） */
+/* ヘッダーと画面の切り替え（720px を境に上端と下端を切り替える。上端のヘッダーはスクロールしても上端に留める） */
 
 .apphead {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -163,7 +172,7 @@ main {
   align-items: center;
   gap: 32px;
   flex-wrap: wrap;
-  min-height: 64px;
+  min-height: 48px;
 }
 
 .brand {
@@ -1246,6 +1255,65 @@ dialog:modal {
   overscroll-behavior: contain;
 }
 
+/* ログ */
+
+.loglist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.logrow {
+  display: grid;
+  grid-template-columns: max-content 56px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.logrow:first-child {
+  border-top: 0;
+}
+
+.logat {
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+.loglevel {
+  justify-self: start;
+  padding: 0 6px;
+  border-radius: 4px;
+  font: 700 12px/20px var(--num);
+}
+
+.loglevel-debug {
+  background: var(--fill);
+  color: var(--fg-3);
+}
+
+.loglevel-info {
+  background: var(--accent-fill);
+  color: var(--accent-strong);
+}
+
+.loglevel-warn {
+  background: var(--warn-fill);
+  color: var(--warn);
+}
+
+.loglevel-error {
+  background: var(--danger-fill);
+  color: var(--danger);
+}
+
+.logmsg {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* 720px 以下：下端のタブと 1 列 */
 
 @media (max-width: 720px) {
@@ -1261,6 +1329,7 @@ dialog:modal {
   }
 
   .apphead {
+    position: static;
     padding: 12px 0;
   }
 
@@ -1288,7 +1357,7 @@ dialog:modal {
 
   .bottomnav {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     position: fixed;
     left: 0;
     right: 0;
@@ -1539,5 +1608,17 @@ dialog:modal {
   .thumb-sm {
     width: 112px;
     height: 63px;
+  }
+
+  /* ログ */
+
+  .logrow {
+    grid-template-columns: max-content max-content;
+    gap: 4px 8px;
+    padding: 8px 12px;
+  }
+
+  .logmsg {
+    grid-column: 1 / -1;
   }
 }

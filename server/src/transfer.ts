@@ -1,11 +1,15 @@
 // 通信で受け取る値の検査と、ファイルの形・共有する値の定義。
-import type { ExportData, ListKey, View, ViewSource } from "./types.ts";
+import type { ExportData, ListKey, LogLevel, View, ViewSource } from "./types.ts";
 
 export const LIST_TYPES: readonly string[] = ["mylist", "series", "user"];
 export const INTERVALS: readonly number[] = [3600, 10800, 21600, 43200, 86400, 604800];
 export const STALE_DAYS: readonly number[] = [30, 90, 180, 365];
 export const VIEWS_MAX_COUNTS: readonly number[] = [100, 500, 1000, 5000, 10000];
 export const VIEWS_MAX_DAYS: readonly number[] = [1, 3, 7, 30, 90, 365];
+// 低い順。添字が DB の `logs.level`・`server_settings.log_level` の値。
+export const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
+export const LOGS_MAX_COUNTS: readonly number[] = [1000, 5000, 10000, 50000];
+export const LOGS_MAX_DAYS: readonly number[] = [1, 3, 7, 30, 90];
 export const LIST_ID = /^\d{1,32}$/;
 export const VIDEO_ID = /^[A-Za-z0-9_]+$/;
 
@@ -87,15 +91,22 @@ export function isStaleDays(value: unknown): value is number {
   return typeof value === "number" && STALE_DAYS.includes(value);
 }
 
-// 設定の履歴に残す件数。`null` は無制限。
-export function isViewsMaxCount(value: unknown): value is number | null {
-  return value === null || (typeof value === "number" && VIEWS_MAX_COUNTS.includes(value));
+// `null`（無制限）か `values` のどれか。
+function nullOrOneOf(values: readonly number[]): (value: unknown) => value is number | null {
+  return (value): value is number | null => value === null || (typeof value === "number" && values.includes(value));
 }
 
-// 設定の履歴に残す期間（日）。`null` は無制限。
-export function isViewsMaxDays(value: unknown): value is number | null {
-  return value === null || (typeof value === "number" && VIEWS_MAX_DAYS.includes(value));
+// 設定の履歴に残す件数と期間（日）。
+export const isViewsMaxCount = nullOrOneOf(VIEWS_MAX_COUNTS);
+export const isViewsMaxDays = nullOrOneOf(VIEWS_MAX_DAYS);
+
+export function isLogLevel(value: unknown): value is LogLevel {
+  return typeof value === "string" && (LOG_LEVELS as readonly string[]).includes(value);
 }
+
+// ログに残す件数と期間（日）。
+export const isLogsMaxCount = nullOrOneOf(LOGS_MAX_COUNTS);
+export const isLogsMaxDays = nullOrOneOf(LOGS_MAX_DAYS);
 
 // `format`・`version`・項目の形を確かめる。取り込みの間隔の受け付けは API と同じ規則。
 export function parseExportData(raw: unknown, minIntervalSec: number): ParseResult {

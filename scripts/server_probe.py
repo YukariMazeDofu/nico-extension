@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""同期サーバーの核を HTTP で確かめる（登録・一覧の取得・視聴済みと履歴・設定・書き出しと取り込み・API）。
+"""同期サーバーの核を HTTP で確かめる（登録・一覧の取得・視聴済みと履歴・ログ・設定・書き出しと取り込み・API）。
 一時ディレクトリの DB で `pnpm dev` のサーバーを起動する（`--url` を渡したときは起動せずにその URL を使い、
 サーバーのログと DB に触れる確かめ方は skip にする）。サーバーへの通信は環境変数 `HTTPS_PROXY` があってもプロキシを通さない。
 usage: uv run --with-requirements scripts/requirements.txt scripts/server_probe.py [--url <URL>]"""
@@ -23,6 +23,7 @@ SUB_KEYS = {
     "type", "id", "name", "includeExisting", "enabled", "intervalSec", "createdAt",
     "fetchedAt", "nextFetchAt", "latestItemAt", "error", "unwatchedCount", "videoCount", "thumbnailUrl", "owner",
 }
+DEFAULT_LOG_SETTINGS = {"level": "info", "maxCount": 10000, "maxDays": 30}
 VIDEO_KEYS = {"id", "title", "duration", "registeredAt", "addedAt", "thumbnailUrl", "watched", "existing"}
 
 
@@ -336,6 +337,87 @@ def main() -> None:
             stored["error"] is not None and stored["error"]["status"] == 404 and stored["error"]["code"] == "NOT_FOUND",
         )
 
+        # --- ログ ---
+        def logs(query: str = "") -> list:
+            status, entries = api.json("GET", f"/api/logs?limit=1000{query}")
+            assert status == 200, status
+            return entries
+
+        def has_log(entries: list, level: str, prefix: str) -> bool:
+            return any(e["level"] == level and e["message"].startswith(prefix) for e in entries)
+
+        log_settings = api.json("GET", "/api/log-settings")[1]
+        check("ログの設定の既定", log_settings == DEFAULT_LOG_SETTINGS, f"({log_settings})")
+        entries = logs()
+        check(
+            "LogEntry の形と新しい順",
+            bool(entries) and all(set(e) == {"id", "at", "level", "message"} for e in entries)
+            and all(a["id"] > b["id"] for a, b in zip(entries, entries[1:])),
+        )
+        check(
+            "シリーズの登録で info の登録と取得の成功が入る",
+            has_log(entries, "info", "登録 series/153335") and has_log(entries, "info", "取得 series/153335"),
+        )
+        check("シリーズ 1 の登録で warn の取得の失敗が入る", has_log(entries, "warn", "取得の失敗 series/1 HTTP 404 NOT_FOUND"))
+        warn_only = logs("&level=warn")
+        check("level=warn で warn 以上だけ", bool(warn_only) and all(e["level"] in ("warn", "error") for e in warn_only))
+        newest = entries[0]["id"]
+        older = entries[-1]["id"]
+        check(
+            "after・before でその id より後・前だけ",
+            all(e["id"] > older for e in logs(f"&after={older}")) and logs(f"&before={newest}&limit=1")[0]["id"] < newest,
+        )
+
+        status, changed = api.json("PATCH", "/api/log-settings", body={"level": "debug"})
+        api.json("GET", "/api/settings")
+        check(
+            "記録するレベルを debug にすると API の通信が入る",
+            status == 200 and changed["level"] == "debug" and has_log(logs(f"&after={newest}"), "debug", "GET /api/settings 200 "),
+        )
+        api.json("PATCH", "/api/log-settings", body={"level": "warn"})
+        newest = logs()[0]["id"]
+        api.json("PUT", "/api/subscriptions/user/73")
+        api.json("DELETE", "/api/subscriptions/user/73")
+        later = logs(f"&after={newest}")
+        check("warn にするとその後の登録で info が入らない", not any(e["level"] in ("debug", "info") for e in later), f"({later[:3]})")
+
+        bad = [
+            api.json("PATCH", "/api/log-settings", body={"level": "trace"})[0],
+            api.json("PATCH", "/api/log-settings", body={"maxCount": 2000})[0],
+            api.json("PATCH", "/api/log-settings", body={"maxDays": 2})[0],
+            api.json("GET", "/api/logs?level=trace")[0],
+            api.json("GET", "/api/logs?limit=0")[0],
+            api.json("GET", "/api/logs?before=x")[0],
+        ]
+        check("ログの許されない値は 400", bad == [400] * 6, f"({bad})")
+
+        api.json("PATCH", "/api/log-settings", body={"level": "debug", "maxCount": 1000})
+        for _ in range(1100):
+            api.call("GET", "/api/settings")
+        api.json("PATCH", "/api/log-settings", body={"level": "warn"})
+        kept = logs()
+        ids = [e["id"] for e in kept]
+        check(
+            "「ログに残す件数」1,000 を超えると古いものから消えて 1,000 件",
+            len(kept) == 1000 and ids == list(range(ids[0], ids[0] - 1000, -1)) and logs(f"&before={ids[-1]}") == [],
+            f"({len(kept)} 件)",
+        )
+        if db is not None:
+            conn = sqlite3.connect(db, timeout=15)
+            conn.execute(
+                "INSERT INTO logs (at, level, message) VALUES (?, 1, '__probe_old__')",
+                (int(time.time() * 1000) - 31 * 86_400_000,),
+            )
+            conn.commit()
+            conn.close()
+            planted = any(e["message"] == "__probe_old__" for e in logs("&limit=1"))
+            api.json("PATCH", "/api/log-settings", body={"maxCount": 10000})
+            check("31 日前のログはログの設定を変えると消える", planted and not any(e["message"] == "__probe_old__" for e in logs()))
+        else:
+            check("31 日前のログはログの設定を変えると消える", True, "(skip: --url)")
+        status, restored = api.json("PATCH", "/api/log-settings", body=DEFAULT_LOG_SETTINGS)
+        check("ログの設定を既定に戻せる", status == 200 and restored == DEFAULT_LOG_SETTINGS)
+
         # --- 設定 ---
         settings = api.json("GET", "/api/settings")[1]
         bad = api.json("PATCH", "/api/settings", body={"defaultIntervalSec": 7})[0]
@@ -412,6 +494,10 @@ def main() -> None:
             empty_subs == [] and empty_views == []
             and empty_settings == {"defaultIntervalSec": 3600, "staleDays": 180, "viewsMaxCount": 1000, "viewsMaxDays": 7}
             and api.json("GET", "/api/unwatched")[1] == [],
+        )
+        check(
+            "すべて消してもログは残り、書き出しにログを含めない",
+            has_log(logs(), "info", "すべて消す") and not any("log" in k.lower() for k in exported),
         )
         status, counts = api.json("POST", "/api/import", body=exported)
         check(
