@@ -1,3 +1,4 @@
+import { syncServerSetting } from '@/lib/settings';
 import type { Subscription, View } from '@/server/src/types';
 import type { RelayResponse } from './relay';
 import type { SyncTarget } from './target';
@@ -44,6 +45,12 @@ export function normalizeSyncUrl(value: string): string | undefined {
   const tailnet = url.protocol === 'https:' && url.hostname.endsWith('.ts.net');
   if (!local && !tailnet) return undefined;
   return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+}
+
+/** `url` のオリジンが同期サーバーの URL のオリジンと同じか。同期サーバーが未設定か `url` が空なら `false` */
+export async function isSyncServerOrigin(url: string): Promise<boolean> {
+  const server = await syncServerSetting.getValue();
+  return !!server && !!url && new URL(server).origin === new URL(url).origin;
 }
 
 /** 登録の有無問い合わせ。未登録（404）は `undefined` */

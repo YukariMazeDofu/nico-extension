@@ -10,7 +10,17 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountId } from "./account.ts";
 import type { Db } from "./db.ts";
-import { INTERVALS, LIST_ID, LIST_TYPES, STALE_DAYS, VIEWS_MAX_COUNTS, VIEWS_MAX_DAYS } from "./transfer.ts";
+import {
+  INTERVALS,
+  LIST_ID,
+  LIST_TYPES,
+  LOG_LEVELS,
+  LOGS_MAX_COUNTS,
+  LOGS_MAX_DAYS,
+  STALE_DAYS,
+  VIEWS_MAX_COUNTS,
+  VIEWS_MAX_DAYS,
+} from "./transfer.ts";
 
 declare const __WEBUI_ASSETS__: { js: string; css: string };
 
@@ -25,6 +35,7 @@ const publicDir = join(here, production ? "public" : "../public");
 const logoIcon = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M10 9.5v5l4.5-2.5z"></path></svg>`;
 const iconSubscriptions = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6"></path></svg>`;
 const iconHistory = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg>`;
+const iconLogs = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2"></rect><path d="M8 8h8M8 12h8M8 16h5"></path></svg>`;
 const iconSettings = html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>`;
 const iconDownload = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>`;
 const iconUpload = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"></path></svg>`;
@@ -33,6 +44,7 @@ const screens = [
   { key: "unwatched", href: "/", label: "未視聴", icon: logoIcon },
   { key: "subscriptions", href: "/subscriptions", label: "登録", icon: iconSubscriptions },
   { key: "history", href: "/history", label: "履歴", icon: iconHistory },
+  { key: "logs", href: "/logs", label: "ログ", icon: iconLogs },
   { key: "settings", href: "/settings", label: "設定", icon: iconSettings },
 ];
 
@@ -48,11 +60,11 @@ function nav(cls: "topnav" | "bottomnav", current: string, unwatchedCount: numbe
   </nav>`;
 }
 
-// 取得の間隔と新着のない期間の `<option>` のラベル。
+// 取得の間隔・新着のない期間・残す件数と期間の `<option>` のラベル。
 const intervalLabel = (sec: number): string => (sec === 604800 ? "1 週間" : sec === 86400 ? "1 日" : `${sec / 3600} 時間`);
 const staleLabel = (days: number): string => (days === 365 ? "1 年" : `${days} 日`);
-const viewsMaxCountLabel = (count: number): string => count.toLocaleString("en-US");
-const viewsMaxDaysLabel = (days: number): string => (days === 7 ? "1 週間" : days === 365 ? "1 年" : `${days} 日`);
+const countLabel = (count: number): string => count.toLocaleString("en-US");
+const daysLabel = (days: number): string => (days === 7 ? "1 週間" : days === 365 ? "1 年" : `${days} 日`);
 
 interface PageOptions {
   title: string;
@@ -159,6 +171,7 @@ function subscriptionsPage(): PageOptions {
           <button type="button" data-dir="desc" aria-pressed="false">降順</button>
         </div>
         <span class="spacer"></span>
+        <span class="muted small num" id="last-fetch"></span>
         <button type="button" class="btn-outline" id="refresh-all">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path></svg>
           すべて今すぐ取得
@@ -250,6 +263,26 @@ function historyPage(): PageOptions {
   };
 }
 
+function logsPage(): PageOptions {
+  return {
+    title: "ログ",
+    current: "logs",
+    mobileTitle: html`<h1>ログ</h1>`,
+    body: html`<div class="toolbar">
+      <div role="group" aria-label="レベルの絞り込み" class="seg" id="log-filter">
+        <button type="button" data-level="debug" aria-pressed="true">すべて</button>
+        <button type="button" data-level="info" aria-pressed="false">info 以上</button>
+        <button type="button" data-level="warn" aria-pressed="false">warn 以上</button>
+        <button type="button" data-level="error" aria-pressed="false">error</button>
+      </div>
+    </div>
+    <div class="card">
+      <ul id="log-list" class="loglist"></ul>
+      <button type="button" class="morebtn" id="log-more" hidden>さらに読む</button>
+    </div>`,
+  };
+}
+
 function settingsPage(): PageOptions {
   return {
     title: "設定",
@@ -272,13 +305,30 @@ function settingsPage(): PageOptions {
       <h2>履歴</h2>
       <label class="setrow">
         履歴に残す件数
-        <select id="set-views-max-count">${VIEWS_MAX_COUNTS.map((count) => html`<option value="${count}">${viewsMaxCountLabel(count)}</option>`)}<option value="">無制限</option></select>
+        <select id="set-views-max-count">${VIEWS_MAX_COUNTS.map((count) => html`<option value="${count}">${countLabel(count)}</option>`)}<option value="">無制限</option></select>
       </label>
       <label class="setrow">
         履歴に残す期間
-        <select id="set-views-max-days">${VIEWS_MAX_DAYS.map((days) => html`<option value="${days}">${viewsMaxDaysLabel(days)}</option>`)}<option value="">無制限</option></select>
+        <select id="set-views-max-days">${VIEWS_MAX_DAYS.map((days) => html`<option value="${days}">${daysLabel(days)}</option>`)}<option value="">無制限</option></select>
       </label>
       <p class="small">件数と期間を超えた古い履歴から消えます。履歴が消えても、視聴済みは残ります。</p>
+    </section>
+
+    <section class="card setsection">
+      <h2>ログ</h2>
+      <label class="setrow">
+        記録するレベル
+        <select id="set-log-level">${LOG_LEVELS.map((level) => html`<option value="${level}">${level}</option>`)}</select>
+      </label>
+      <label class="setrow">
+        ログに残す件数
+        <select id="set-logs-max-count">${LOGS_MAX_COUNTS.map((count) => html`<option value="${count}">${countLabel(count)}</option>`)}<option value="">無制限</option></select>
+      </label>
+      <label class="setrow">
+        ログに残す期間
+        <select id="set-logs-max-days">${LOGS_MAX_DAYS.map((days) => html`<option value="${days}">${daysLabel(days)}</option>`)}<option value="">無制限</option></select>
+      </label>
+      <p class="small">記録するレベル以上のものを残します。件数と期間を超えた古いログから消えます。</p>
     </section>
 
     <section class="card setsection">
@@ -333,6 +383,7 @@ export function createWebui(db: Db): Hono {
     return page(c, subscriptionVideosPage());
   });
   webui.get("/history", (c) => page(c, historyPage()));
+  webui.get("/logs", (c) => page(c, logsPage()));
   webui.get("/settings", (c) => page(c, settingsPage()));
 
   // 静的なファイル: ハッシュ付きは永遠に、ほかはそのつど確認する。

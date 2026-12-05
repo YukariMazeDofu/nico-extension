@@ -1,13 +1,17 @@
 // SQLite のスキーマの作成と読み書き。prepared statement は起動時に 1 回だけ作る。
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { DatabaseSync, type StatementResultingChanges, type StatementSync } from "node:sqlite";
 import { ACCOUNT_ID } from "./account.ts";
 import type { NicoVideo } from "./nico.ts";
+import { LOG_LEVELS } from "./transfer.ts";
 import type {
   ExportData,
   ExportSubscription,
   ListKey,
   ListOwner,
   ListType,
+  LogEntry,
+  LogLevel,
+  LogSettings,
   Settings,
   Subscription,
   UnwatchedGroup,
@@ -16,6 +20,7 @@ import type {
 } from "./types.ts";
 
 export const DEFAULT_SETTINGS: Settings = { defaultIntervalSec: 3600, staleDays: 180, viewsMaxCount: 1000, viewsMaxDays: 7 };
+export const DEFAULT_LOG_SETTINGS: LogSettings = { level: "info", maxCount: 10000, maxDays: 30 };
 
 const DDL = `
 CREATE TABLE accounts (
@@ -103,8 +108,25 @@ ALTER TABLE settings ADD COLUMN views_max_count INTEGER DEFAULT 1000;
 ALTER TABLE settings ADD COLUMN views_max_days INTEGER DEFAULT 7;
 `;
 
+// 版 4: ログとログの設定（サーバーに 1 つ）。`level`・`log_level` は `LOG_LEVELS` の添字。
+const MIGRATION_4 = `
+CREATE TABLE logs (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  level INTEGER NOT NULL,
+  message TEXT NOT NULL
+);
+CREATE INDEX idx_logs_at ON logs (at);
+CREATE TABLE server_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  log_level INTEGER NOT NULL,
+  logs_max_count INTEGER,
+  logs_max_days INTEGER
+);
+`;
+
 // 版ごとのスキーマの変更。添字 + 1 が版。
-const MIGRATIONS = [DDL, MIGRATION_2, MIGRATION_3];
+const MIGRATIONS = [DDL, MIGRATION_2, MIGRATION_3, MIGRATION_4];
 
 type Row = Record<string, unknown>;
 
@@ -199,6 +221,19 @@ function transact<T>(db: DatabaseSync, fn: () => T): T {
   }
 }
 
+// `maxDays` 日より前のものと、新しい順に `maxCount` 件を超えたものを消し、消した件数を返す（`null` の条件は無制限）。
+function prune(
+  maxDays: number | null,
+  maxCount: number | null,
+  deleteOlderThan: (before: number) => StatementResultingChanges,
+  deleteBeyond: (count: number) => StatementResultingChanges,
+): number {
+  let deleted = 0;
+  if (maxDays !== null) deleted += Number(deleteOlderThan(Date.now() - maxDays * 86_400_000).changes);
+  if (maxCount !== null) deleted += Number(deleteBeyond(maxCount).changes);
+  return deleted;
+}
+
 export class Db {
   private db: DatabaseSync;
 
@@ -261,6 +296,14 @@ export class Db {
   private readonly unwatchedOld: StatementSync;
 
   private readonly subForList: StatementSync;
+
+  private readonly logIns: StatementSync;
+  private readonly logsList: StatementSync;
+  private readonly logsDelOlderThan: StatementSync;
+  private readonly logsDelBeyond: StatementSync;
+  private readonly serverSettingsIns: StatementSync;
+  private readonly serverSettingsGet: StatementSync;
+  private readonly serverSettingsSet: StatementSync;
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -383,13 +426,25 @@ export class Db {
     this.unwatchedOld = p(
       `${VIDEO_SELECT} AND ${unwatchedCondition("?4", "?5", "?1")} ORDER BY v.registered_at ASC, li.video_id`,
     );
+
+    this.logIns = p("INSERT INTO logs (at, level, message) VALUES (?, ?, ?)");
+    this.logsList = p(
+      "SELECT id, at, level, message FROM logs WHERE level >= ?1 AND (?2 IS NULL OR id < ?2) AND (?3 IS NULL OR id > ?3) ORDER BY id DESC LIMIT ?4",
+    );
+    this.logsDelOlderThan = p("DELETE FROM logs WHERE at < ?");
+    this.logsDelBeyond = p("DELETE FROM logs WHERE id <= (SELECT id FROM logs ORDER BY id DESC LIMIT 1 OFFSET ?)");
+    this.serverSettingsIns = p(
+      "INSERT INTO server_settings (id, log_level, logs_max_count, logs_max_days) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+    );
+    this.serverSettingsGet = p("SELECT log_level, logs_max_count, logs_max_days FROM server_settings WHERE id = 1");
+    this.serverSettingsSet = p("UPDATE server_settings SET log_level = ?, logs_max_count = ?, logs_max_days = ? WHERE id = 1");
   }
 
   private tx<T>(fn: () => T): T {
     return transact(this.db, fn);
   }
 
-  ensureDefaultAccount(): void {
+  ensureDefaultRows(): void {
     this.accountsIns.run(ACCOUNT_ID, Date.now());
     this.settingsIns.run(
       ACCOUNT_ID,
@@ -398,6 +453,8 @@ export class Db {
       DEFAULT_SETTINGS.viewsMaxCount,
       DEFAULT_SETTINGS.viewsMaxDays,
     );
+    const { level, maxCount, maxDays } = DEFAULT_LOG_SETTINGS;
+    this.serverSettingsIns.run(LOG_LEVELS.indexOf(level), maxCount, maxDays);
   }
 
   ping(): void {
@@ -563,11 +620,12 @@ export class Db {
     this.listUpsertFetch.run(type, id, name, thumbnailUrl, owner?.id ?? null, owner?.name ?? null, owner?.iconUrl ?? null, now, latestItemAt);
   }
 
-  applyFullFetch(result: FullFetchResult): void {
+  // 一覧に新しく入った動画の本数を返す。
+  applyFullFetch(result: FullFetchResult): number {
     const { type, id, now, videos, items } = result;
-    this.tx(() => {
+    return this.tx(() => {
       // どのアカウントの登録もない一覧には何も書かない。
-      if (this.subForList.get(type, id) === undefined) return;
+      if (this.subForList.get(type, id) === undefined) return 0;
       this.upsertList(result);
       const firstSeen = new Map<string, number>();
       for (const row of this.itemFirstSeen.all(type, id) as Row[]) firstSeen.set(String(row.video_id), Number(row.first_seen_at));
@@ -576,6 +634,7 @@ export class Db {
       for (const item of items) this.itemIns.run(type, id, item.videoId, item.position, item.addedAt, firstSeen.get(item.videoId) ?? now);
       this.baselineSet.run(now, type, id);
       this.recomputeNextFetch(type, id, now);
+      return items.filter((item) => !firstSeen.has(item.videoId)).length;
     });
   }
 
@@ -716,16 +775,60 @@ export class Db {
     });
   }
 
-  // 設定の件数と期間を超えた古い履歴を消す（`at` の新しい順。`NULL` の条件は無制限）。
+  // 設定の件数と期間を超えた古い履歴を消し、消した件数を返す（`at` の新しい順。`NULL` の条件は無制限）。
   // 視聴済みは別表のまま残る。トランザクションは呼び出し側で張る。
-  private pruneViewsTx(account: string): void {
+  private pruneViewsTx(account: string): number {
     const { viewsMaxCount, viewsMaxDays } = this.getSettings(account);
-    if (viewsMaxDays !== null) this.viewsDelOlderThan.run(account, Date.now() - viewsMaxDays * 86_400_000);
-    if (viewsMaxCount !== null) this.viewsDelBeyond.run(account, viewsMaxCount);
+    return prune(
+      viewsMaxDays,
+      viewsMaxCount,
+      (before) => this.viewsDelOlderThan.run(account, before),
+      (count) => this.viewsDelBeyond.run(account, count),
+    );
   }
 
-  pruneViews(account: string): void {
-    this.tx(() => this.pruneViewsTx(account));
+  pruneViews(account: string): number {
+    return this.tx(() => this.pruneViewsTx(account));
+  }
+
+  addLog(at: number, level: LogLevel, message: string): void {
+    this.logIns.run(at, LOG_LEVELS.indexOf(level), message);
+  }
+
+  // `level` 以上のログの新しい順。`before`・`after` はその `id` より前・後だけ。
+  listLogs(level: LogLevel, before: number | null, after: number | null, limit: number): LogEntry[] {
+    return (this.logsList.all(LOG_LEVELS.indexOf(level), before, after, limit) as Row[]).map((row) => ({
+      id: Number(row.id),
+      at: Number(row.at),
+      level: LOG_LEVELS[Number(row.level)],
+      message: String(row.message),
+    }));
+  }
+
+  getLogSettings(): LogSettings {
+    const row = this.serverSettingsGet.get() as Row;
+    return {
+      level: LOG_LEVELS[Number(row.log_level)],
+      maxCount: intOrNull(row.logs_max_count),
+      maxDays: intOrNull(row.logs_max_days),
+    };
+  }
+
+  setLogSettings(settings: LogSettings): void {
+    this.serverSettingsSet.run(LOG_LEVELS.indexOf(settings.level), settings.maxCount, settings.maxDays);
+  }
+
+  // ログの設定の件数と期間を超えた古いログを消し、消した件数を返す（`NULL` の条件は無制限）。
+  pruneLogs(): number {
+    const { maxCount, maxDays } = this.getLogSettings();
+    return this.tx(() =>
+      prune(
+        maxDays,
+        maxCount,
+        (before) => this.logsDelOlderThan.run(before),
+        (count) => this.logsDelBeyond.run(count),
+      ),
+    );
   }
 
   listViews(account: string, before: number | null, limit: number): View[] {
@@ -804,7 +907,7 @@ export class Db {
   }
 }
 
-// DB を開き、pragma を適用し、`PRAGMA user_version` のスキーマの版を起動時に順に当て、`default` の行を作る。
+// DB を開き、pragma を適用し、`PRAGMA user_version` のスキーマの版を起動時に順に当て、`default` の行と `server_settings` の行を作る。
 export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
   db.exec(
@@ -818,6 +921,6 @@ export function openDb(path: string): Db {
     });
   }
   const store = new Db(db);
-  store.ensureDefaultAccount();
+  store.ensureDefaultRows();
   return store;
 }

@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""登録ボタン・視聴の記録・同期サーバーの設定を確かめる。
+"""登録ボタン・視聴の記録・同期サーバーの設定・Web UI で開いた動画を確かめる。
 `server/` の同期サーバーを一時ディレクトリの DB で起動し、拡張の同期サーバーの URL に `http://127.0.0.1:{port}` を使う。
 サーバーへの通信は環境変数 `HTTPS_PROXY` があってもプロキシを通さない。
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/subscribe_probe.py .output/chrome-mv3 sm9"""
@@ -14,6 +14,8 @@ import sqlite3
 import sys
 import tempfile
 import time
+
+from playwright.async_api import Error as PlaywrightError
 
 from probe_common import launch
 from server_common import Server, check, finish
@@ -39,22 +41,27 @@ async def await_until(fn, timeout: float, interval: float = 0.3):
     return None
 
 
-async def storage_get(ctx, key: str, timeout: float = 30):
-    """拡張の service worker から `chrome.storage.local` を読み、`(キーがあるか, 値)` の組で返す。
-    service worker が見つかるうちは繰り返す。見つからないまま終われば `(False, None)`。"""
+async def worker_eval(ctx, expression: str, arg, timeout: float = 30):
+    """拡張の service worker で `expression` を `arg` で評価し、`(True, 結果)` を返す。
+    service worker が見つかるまで繰り返す。見つからないまま終われば `None`。"""
 
     async def once():
         for w in ctx.service_workers:
             if not w.url.startswith("chrome-extension://"):
                 continue
             try:
-                res = await w.evaluate("(k) => chrome.storage.local.get(k)", key)
+                return True, await w.evaluate(expression, arg)
             except Exception:
                 continue
-            return key in res, res.get(key)
         return None
 
-    return await await_until(once, timeout) or (False, None)
+    return await await_until(once, timeout)
+
+
+async def storage_get(ctx, key: str, timeout: float = 30):
+    """拡張の `chrome.storage.local` を読み、`(キーがあるか, 値)` の組で返す。読めなければ `(False, None)`。"""
+    got = await worker_eval(ctx, "(k) => chrome.storage.local.get(k)", key, timeout)
+    return (key in got[1], got[1].get(key)) if got else (False, None)
 
 
 async def open_video_link(page, video_id: str) -> None:
@@ -72,6 +79,12 @@ async def open_video_link(page, video_id: str) -> None:
         video_id,
     )
     await page.click("#probe-link")
+
+
+async def set_storage(ctx, key: str, value) -> None:
+    """拡張の `chrome.storage.local` に書く。"""
+    if not await worker_eval(ctx, "([k, v]) => chrome.storage.local.set({ [k]: v })", [key, value]):
+        raise RuntimeError("service worker not found")
 
 
 def view_of(views, video_id: str):
@@ -327,6 +340,49 @@ async def main(a) -> None:
             await reg.click()
             recovered = await wait_label("未視聴リストに登録", 60, exact=True)
             check("押すと問い合わせ直す", recovered, f"({await label()})")
+
+            print("== Web UI で開いた動画")
+            webui = await ctx.new_page()
+
+            async def marked() -> bool:
+                return await webui.evaluate("document.documentElement.hasAttribute('data-nico-ext-views')")
+
+            await webui.goto(f"{url}/", wait_until="domcontentloaded")
+            check("Web UI の <html> に data-nico-ext-views がある", bool(await await_until(marked, 15)))
+            await set_storage(ctx, "syncServer", "")
+            await webui.reload(wait_until="load")
+            await asyncio.sleep(2)
+            unmarked = not await marked()
+            await set_storage(ctx, "syncServer", url)
+            check("同期サーバーの URL が空なら印がない", unmarked)
+
+            s, _ = server.api.json("PUT", "/api/subscriptions/series/153335", body={})
+            seen = {v["videoId"] for v in views() or []}
+            await webui.goto(f"{url}/", wait_until="domcontentloaded")
+            await webui.wait_for_selector(".vrow", timeout=30000)
+            await await_until(marked, 15)
+            vids = await webui.eval_on_selector_all(".vrow", "rs => rs.map(r => r.dataset.vid)")
+            vid = next(v for v in vids if v not in seen)
+            async with ctx.expect_page() as info:
+                await webui.locator(f'.vrow[data-vid="{vid}"] .vtitle').first.click()
+            tab = await info.value
+            await tab.wait_for_selector("nico-ext-overlay", state="attached", timeout=30000)
+            referrer = await tab.evaluate("document.referrer")
+            entry = await await_until(lambda: view_of(views(), vid), 60)
+            await asyncio.sleep(3)
+            entries = [v for v in views() or [] if v["videoId"] == vid]
+            check(
+                "Web UI から開いたタブでオーバーレイが開き、履歴は拡張の 1 件だけ",
+                s == 200 and bool(entry) and len(entries) == 1 and entries[0]["source"] == "extension",
+                f"(referrer={referrer} {entries})",
+            )
+            try:
+                await tab.keyboard.press("Escape")
+            except PlaywrightError:
+                pass  # 押した直後にタブが閉じる
+            closed = await await_until(lambda: tab.is_closed(), 10)
+            check("オーバーレイを閉じるとタブが閉じる", bool(closed), f"(url={None if tab.is_closed() else tab.url})")
+            server.api.json("DELETE", "/api/subscriptions/series/153335")
     finally:
         server.stop()
         shutil.rmtree(tmpdir, ignore_errors=True)

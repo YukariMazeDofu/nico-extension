@@ -1,6 +1,6 @@
 # 構成
 
-Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし、`www.nicovideo.jp` の content script（isolated world）で動く。service worker は同期サーバーへの通信の中継だけを行い、状態を持たない。
+Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし、`www.nicovideo.jp` の content script（isolated world）で動く。同期サーバーの Web UI のページには印を付けるだけの content script が動く。service worker は同期サーバーへの通信の中継だけを行い、状態を持たない。
 
 ## マニフェスト
 
@@ -11,6 +11,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | `declarative_net_request` | `public/rules.json`（静的な規則 2 つ） |
 | `minimum_chrome_version` | 123 |
 | content script | `entrypoints/overlay.content/`、`matches: https://www.nicovideo.jp/*`、`cssInjectionMode: 'ui'` |
+| content script | `entrypoints/webui.content.ts`、`matches: https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*`、`runAt: 'document_start'` |
 | service worker | `entrypoints/background.ts` |
 
 - CSS は `light-dark()` とネイティブの nesting をそのまま出力する（`vite.build.cssTarget: 'chrome123'`）。変換先を指定しないと、lightningcss が `light-dark()` を空白 1 文字を値にする変数（space toggle）に変換し、Dark Reader が有効な Chrome でオーバーレイの背景色と文字色が消える。
@@ -46,6 +47,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | 未視聴リスト | `entrypoints/background.ts` | 同期サーバーへの通信の中継 |
 | 未視聴リスト | `lib/sync/relay.ts` | 中継の要求と応答の型 |
 | 未視聴リスト | `lib/sync/views.ts` | 履歴の送信と、`local:pendingViews` への溜め・送り直し |
+| 未視聴リスト | `entrypoints/webui.content.ts` | 同期サーバーの Web UI のページの `<html>` に `data-nico-ext-views` を付ける |
 | 共通 | `lib/log.ts` | `[nico-ext]` 付きのログ（`log.debug`・`info`・`warn`・`error`） |
 | UI | `entrypoints/overlay.content/index.ts` | リンクのクリック・直接開いたときの起動、オーバーレイの生成と片付け、Esc、訪問済み、登録ボタンの組み立て |
 | UI | `controls.ts` | 上段・動画とコントロール・右パネルの組み立て、コントロールのバー |

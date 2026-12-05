@@ -1,5 +1,6 @@
 // 一覧の取得。取得は 1 つずつ行う。待ち行列は「今すぐ取得」を先にする。
 import type { Db } from "./db.ts";
+import type { Logger } from "./log.ts";
 import { fetchMylist, fetchSeries, fetchUser, fetchUserVideosPage, MAX_PAGES, NicoError } from "./nico.ts";
 import type { NicoVideo } from "./nico.ts";
 import type { ListKey, ListOwner, ListType } from "./types.ts";
@@ -13,12 +14,14 @@ interface Job extends ListKey {
 
 export class Fetcher {
   private db: Db;
+  private log: Logger;
   private pending = new Map<string, Job>();
   private running = false;
   private generation = 0;
 
-  constructor(db: Db) {
+  constructor(db: Db, log: Logger) {
     this.db = db;
+    this.log = log;
   }
 
   // 取得を待ち行列に入れる。`immediate` は定期の取得より先に行う。
@@ -37,10 +40,11 @@ export class Fetcher {
     return new Promise<FetchOutcome>((resolve) => target.waiters.push(resolve));
   }
 
-  // 定期の取得。すでに並んでいる一覧は何もしない。
-  enqueueScheduled(type: ListType, id: string): void {
-    if (this.pending.has(`${type}/${id}`)) return;
-    this.enqueue(type, id, false);
+  // 定期の取得。すでに並んでいる一覧は何もせず `false` を返す。
+  enqueueScheduled(type: ListType, id: string): boolean {
+    if (this.pending.has(`${type}/${id}`)) return false;
+    void this.enqueue(type, id, false);
+    return true;
   }
 
   // 新着チェックがオンの登録の一覧すべてを、定期の取得より先に取得する。
@@ -101,7 +105,7 @@ export class Fetcher {
           const at = job.type === "mylist" ? (item.addedAt ?? 0) : item.video.registeredAt;
           if (at > latest) latest = at;
         }
-        this.db.applyFullFetch({
+        const added = this.db.applyFullFetch({
           type: job.type,
           id: job.id,
           name: list.name,
@@ -112,6 +116,7 @@ export class Fetcher {
           videos: list.items.map((item) => item.video),
           items: list.items.map((item, i) => ({ videoId: item.video.id, position: i, addedAt: item.addedAt })),
         });
+        this.logFetched(job, list.name, list.items.length, added);
         return { ok: true };
       }
 
@@ -142,11 +147,19 @@ export class Fetcher {
       }
       if (generation !== this.generation) return { ok: false, status: 502, code: "WIPED" };
       this.db.applyUserFetch({ id: job.id, owner, now: Date.now(), videos: [...videosById.values()], newVideoIds: [...newVideoIds] });
+      this.logFetched(job, owner.name, known.size + newVideoIds.size, newVideoIds.size);
       return { ok: true };
     } catch (e) {
       const outcome = failed(e);
-      if (generation === this.generation) this.db.recordFetchError(job.type, job.id, outcome.status, outcome.code, Date.now());
+      if (generation === this.generation) {
+        this.db.recordFetchError(job.type, job.id, outcome.status, outcome.code, Date.now());
+        this.log.warn(`取得の失敗 ${job.type}/${job.id} HTTP ${outcome.status} ${outcome.code}`);
+      }
       return outcome;
     }
+  }
+
+  private logFetched(list: ListKey, name: string, count: number, added: number): void {
+    this.log.info(`取得 ${list.type}/${list.id}「${name}」動画 ${count} 本・新しく ${added} 本`);
   }
 }
