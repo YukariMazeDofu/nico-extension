@@ -15,13 +15,16 @@
 
 `/watch/{id}` をページ遷移で開いたとき（アドレスバー、ブックマーク、外部サイトのリンク、新しいタブ）も自作プレイヤーで開く。
 
-1. 静的な declarativeNetRequest の規則（`public/rules.json`）で、`main_frame` の `https://www.nicovideo.jp/watch/{sm|nm|so}{数字}` を `/nico-ext/watch/{id}` にリダイレクトする（存在しないページ = 404 ページ）。クエリは引き継ぐ。
+1. 静的な declarativeNetRequest の規則（`public/rules.json`）で、`main_frame` の `https://www.nicovideo.jp/watch/{sm|nm|so}{数字}{クエリ}` を `https://www.nicovideo.jp/robots.txt#nico-ext-watch/{id}{クエリ}` にリダイレクトする。サーバーへの要求は `/robots.txt`（スクリプトを持たないテキスト）で、動画 ID とクエリはフラグメントに載せる。
 1. クエリに `nico-ext=off` を含む URL は、優先度の高い `allow` の規則でリダイレクトしない。
-1. content script はパスが `/nico-ext/watch/{id}` なら、`history.replaceState` でアドレスバーを `/watch/{id}{クエリ}` に戻してオーバーレイを開く。タブのタイトルを `{動画タイトル} - ニコニコ動画` にする。
-1. 閉じると履歴を戻る。`history.length` が 1 か、300ms 以内に `beforeunload` が来なければトップページへ `location.replace` する。オーバーレイは消さずに離れ、視聴イベントの `end` は `pagehide` で `keepalive` の fetch で送る。
+1. content script はページが `/robots.txt` でフラグメントが `#nico-ext-watch/{id}{クエリ}` なら、`history.replaceState` でアドレスバーを `/watch/{id}{クエリ}` に戻してオーバーレイを開く。タブのタイトルを、開いたときに `ニコニコ動画`、動画の情報を読んだら `{動画タイトル} - ニコニコ動画` にする。
+1. 閉じたとき:
+    - 同期サーバーの Web UI から開いたタブ（`document.referrer` のオリジンが `local:syncServer` の URL のオリジンと同じで、`history.length` が 1）は、タブを閉じる（`window.close()`）。
+    - それ以外は履歴を戻る。`history.length` が 1 か、300ms 以内に `beforeunload` が来なければトップページへ `location.replace` する。
+    - オーバーレイは消さずに離れ、視聴イベントの `end` は `pagehide` で `keepalive` の fetch で送る。
 1. オーバーレイ内の動画リンクは、そのリンクの URL へ移る。
 
-- **確かめ方**: `direct_probe.py` の 4 つの場面（Ctrl+クリックの新しいタブ、トップページからの遷移、戻る先がない位置、外部ページからの遷移）で `overlay: True`・`t` が進む・アドレスバーが `/watch/{id}`、閉じたあとの `url` が期待どおり（トップページか元のページ）。
+- **確かめ方**: `direct_probe.py` の 4 つの場面（Ctrl+クリックの新しいタブ、トップページからの遷移、戻る先がない位置、外部ページからの遷移）で `overlay: True`・`t` が進む・アドレスバーが `/watch/{id}`・サーバーへの要求が `/robots.txt`、閉じたあとの `url` が期待どおり（トップページか元のページ）。Web UI から開いたタブを閉じることは `subscribe_probe.py`（[Web UI で開いた動画](#web-ui-で開いた動画)）。
 
 ### 公式で開く
 
@@ -248,6 +251,17 @@ https://www.nicovideo.jp/watch/sm39244189?from=400&ref=my_nicoru_passive
     - リンクのクリックで開いた動画と直接開いた動画が、サーバーの `GET /api/views` に `source: 'extension'` で入り、`watched` になる。`sm9` の履歴の `thumbnailUrl` が watch データの `video.thumbnail.normal`（`middle` が `null`）。
     - サーバーを止めて開くと `local:pendingViews` が 1 件。サーバーを起動して一覧のページを開くと、サーバーに入り `local:pendingViews` が空になる。
 
+### Web UI で開いた動画
+
+同期サーバーの Web UI のページに印を付け、Web UI から開いた動画の履歴を拡張だけが送るようにする。
+
+- `https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*` の content script が `document_start` に動き、ページのオリジンが `local:syncServer` の URL のオリジンと同じなら、`<html>` に `data-nico-ext-views` 属性を付ける。
+- 印のあるページの Web UI は、動画のリンクを開いても履歴を送らない（[Web UI の共通](../server/behavior.md#共通)）。開いたタブで直接開いたオーバーレイが履歴を送る（[視聴の記録](#視聴の記録)）。
+
+- **確かめ方**: `subscribe_probe.py`。
+    - 同期サーバーの Web UI を開くと `<html>` に `data-nico-ext-views` がある。`local:syncServer` を空にして開き直すとない。
+    - Web UI の未視聴の動画のリンクのクリックで開いた新しいタブで、オーバーレイが開く。サーバーの `GET /api/views` のその動画の履歴が `source: 'extension'` の 1 件だけ。オーバーレイを閉じるとタブが閉じる。
+
 ### 同期サーバーの設定
 
 設定タブの「同期サーバー」に、URL の欄と「接続を確かめる」のボタン、溜めている履歴の件数を置く。
@@ -326,7 +340,7 @@ https://www.nicovideo.jp/watch/sm39244189?from=400&ref=my_nicoru_passive
 - nicovideo.jp 内の JS による画面遷移（リンクのクリックでない遷移）で watch ページに移ると、公式プレイヤーになる。
 - `/watch/{数字}`（チャンネル動画のスレッド ID の形式）は対象外（リンクのクリックも直接開くのも `sm`・`nm`・`so` のみ）。
 - 直接開いた動画を閉じたとき（ページを離れるとき）の前回の再生位置は、最後に 5 秒おきに書いた位置になる。閉じる直前の再生とシークは記録されないことがある。
-- 直接開いたとき、共通ヘッダーのログインの戻り先は `/nico-ext/watch/{id}` になる。
+- 直接開いたタブの裏のページは `/robots.txt` で、共通ヘッダーを持たない。
 - 自動再生がブラウザに止められたときは一時停止のまま開く（再生ボタンか Space で再生する）。
 - Dark Reader などの色を書き換える拡張は、オーバーレイの色を崩すことがある。nicovideo.jp を対象外にする。
 - 同期サーバーに届かない PC（tailnet に接続していないなど）では、登録ボタンが「同期サーバーに接続できません」になり、履歴は溜まる。
