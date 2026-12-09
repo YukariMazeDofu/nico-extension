@@ -16,7 +16,7 @@ mise exec -- pnpm build     # 出力は .output/chrome-mv3
 
 | プローブ | 引数（`run_probes.sh` の値） | 確かめること |
 | --- | --- | --- |
-| `ext_probe.py` | `<ページの URL> <秒> [動画 ID] [--recover] [--shot out.png]`（`https://www.nicovideo.jp/ 20 sm46871555 --recover`） | リンクのクリックでのオーバーレイ再生、URL が変わらない、コメントの描画と C での表示・非表示、H での重ねる表示と 2.5 秒後の非表示、F での全画面で動画の枠が画面全体を覆いコントロールが重なる、パネル上のホイール、ページ要素との重なり、未ログインでいいね！のボタンが無効、ショートカット、ホイール、画質の切り替え、`--recover` でセグメントを 403 にしたときの復帰、閉じて開き直したときの設定、視聴イベント |
+| `ext_probe.py` | `<ページの URL> <秒> [動画 ID] [--recover] [--shot out.png]`（`https://www.nicovideo.jp/ 20 sm46871555 --recover`） | リンクのクリックでのオーバーレイ再生、URL が変わらない、コメントの描画と C での表示・非表示、H での重ねる表示と 2.5 秒後の非表示、F での全画面で動画の枠が画面全体を覆いコントロールが重なる、固定のまま全画面ボタンで全画面にして 2.5 秒後にコントロールが隠れる、パネル上のホイール、ページ要素との重なり、未ログインでいいね！のボタンが無効、ショートカット、ホイール、画質の切り替え、`--recover` でセグメントを 403 にしたときの復帰、閉じて開き直したときの設定、視聴イベント |
 | `direct_probe.py` | `<動画 ID> [--android]`（`sm9`） | 直接開いたとき（Ctrl+クリックの新しいタブ、トップからの遷移、戻る先がない位置、外部ページからの遷移）の再生・アドレスバー・再読み込み・リダイレクト先が `/robots.txt`・閉じたときの戻り先、「公式で開く」。`--android` は Android の UA で外部ページからの遷移だけを試す |
 | `visited_probe.py` | なし | ランキングのリンクから開いた動画と直接開いた動画が訪問済みの色になる |
 | `layout_probe.py` | `<動画 ID> [--shots dir]`（`sm46871555`） | 画面の大きさ 6 種での動画の枠・黒い帯・パネルの幅・はみ出し、テーマ 6 状態の背景色と復元 |
@@ -27,6 +27,7 @@ mise exec -- pnpm build     # 出力は .output/chrome-mv3
 | `resume_probe.py` | `<動画 ID>`（`sm9`） | 前回の再生位置の印・先頭からの再生・印のクリック・3 秒未満で書かない・`ended` で消す・1,000 件の上限・すべて消す・前回の位置から再生する設定・URL の `from` からの再生 |
 | `description_probe.py` | `<動画 ID>`（`sm46878133`） | 説明文の再生位置のボタンの数と秒数、押したときの移動と再生・一時停止の状態 |
 | `title_probe.py` | `<動画 ID>`（`sm46878133`） | タイトルのカーソルと `title`、押したときのクリップボードの文字と OSD、書き込みを拒んだときの OSD |
+| `touch_probe.py` | `<動画 ID>`（`sm9`） | Android の UA・412×915 のモバイルの画面での viewport の幅、バーの項目と大きさ・5 秒戻る・進むのボタン、メニュー（右クリック・長押し・⋮ のボタンで開く、項目、Esc と外の押下で閉じる）、タップ・ダブルタップ・長押し・横に動かすシーク |
 | `subscribe_probe.py` | `<動画 ID>`（`sm9`） | 登録ボタンの表示・追従・登録と登録解除・オーバーレイ中に隠す、視聴の記録と送り直し、同期サーバーの設定、Web UI の印と、Web UI から開いた動画の履歴・閉じるとタブを閉じる。`server/` の同期サーバーを一時ディレクトリの DB で起動して使う。`run_probes.sh` に入れず、単独で流す |
 
 1 本だけ流すとき:
@@ -43,7 +44,7 @@ PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.t
 
 ## 変更の前後で比べる
 
-1. 変更前の main をビルドし、`PLAYWRIGHT_BROWSERS_PATH=<dir> sh scripts/run_probes.sh <基準の出力先>` を流す（11 本を同時に、約 5 分）。`run_probes.sh` は最初に `playwright install chromium` を流し、失敗したら止まる。各プローブの出力は `<出力先>/<名前>.txt`、最後の行が `exit {終了コード}`。
+1. 変更前の main をビルドし、`PLAYWRIGHT_BROWSERS_PATH=<dir> sh scripts/run_probes.sh <基準の出力先>` を流す（12 本を同時に、約 5 分）。`run_probes.sh` は最初に `playwright install chromium` を流し、失敗したら止まる。各プローブの出力は `<出力先>/<名前>.txt`、最後の行が `exit {終了コード}`。
 1. 変更後にビルドして `run_probes.sh <変更後の出力先>` を流す。
 1. `sh scripts/cmp_probes.sh <基準> <変更後>` で差を見る。時刻・動画 ID・タイトル・処理時間を伏せて比べ、最後に視聴イベントとコメントの取得の件数を並べる。
 1. 差が期待どおりの変更だけなら一致とみなす。
