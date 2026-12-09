@@ -5,13 +5,15 @@
 """拡張を読み込んだ headless Chromium で、`/watch/{id}` を直接開いたときの動作を確かめる。
 新しいタブ・ページ内の遷移・外部ページからの遷移・Ctrl+クリックで開いたときに自作プレイヤーで再生されること、
 アドレスバーの URL、サーバーに要求した文書のパス、再読み込み、閉じたときの戻り先、「公式で開く」を順に試す。
-usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/direct_probe.py .output/chrome-mv3 <video_id>"""
+`--android` は Android の UA で、外部ページからの遷移だけを試す。
+usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/direct_probe.py .output/chrome-mv3 <video_id> [--android]"""
 import argparse
 import asyncio
 
 from probe_common import SHADOW, launch
 
 TOP = "https://www.nicovideo.jp/"
+ANDROID_UA = "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
 # `doc` はサーバーに要求した文書のパス（直接開いたときは `/robots.txt`）
 STATE = f"""() => {{ const v = {SHADOW}?.querySelector('video');
     const nav = performance.getEntriesByType('navigation')[0];
@@ -24,7 +26,23 @@ async def state(page, wait=4000):
     return await page.evaluate(STATE)
 
 
+async def android(a):
+    watch = f"https://www.nicovideo.jp/watch/{a.video_id}"
+    async with launch(a.ext, user_agent=ANDROID_UA) as ctx:
+        page = await ctx.new_page()
+        page.on("pageerror", lambda e: print("pageerror", e))
+        print("== Android の UA で外部ページから遷移 → 再生")
+        await page.goto(f"data:text/html,<a href='{watch}'>link</a>")
+        await page.click("a")
+        print("open   ", await state(page))
+        await page.keyboard.press("Space")
+        print("play   ", await state(page))
+        print("message", await page.evaluate(f"() => {SHADOW}?.querySelector('.message')?.textContent ?? null"))
+
+
 async def main(a):
+    if a.android:
+        return await android(a)
     watch = f"https://www.nicovideo.jp/watch/{a.video_id}"
     async with launch(a.ext) as ctx:
 
@@ -86,4 +104,5 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("ext")
     ap.add_argument("video_id")
+    ap.add_argument("--android", action="store_true")
     asyncio.run(main(ap.parse_args()))

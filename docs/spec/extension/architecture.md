@@ -8,7 +8,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | --- | --- |
 | `permissions` | `storage`・`declarativeNetRequest` |
 | `host_permissions` | `https://www.nicovideo.jp/*`・`https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*` |
-| `declarative_net_request` | `public/rules.json`（静的な規則 2 つ） |
+| `declarative_net_request` | `public/rules.json`（静的な規則 3 つ） |
 | `minimum_chrome_version` | 123 |
 | content script | `entrypoints/overlay.content/`、`matches: https://www.nicovideo.jp/*`、`cssInjectionMode: 'ui'` |
 | content script | `entrypoints/webui.content.ts`、`matches: https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*`、`runAt: 'document_start'` |
