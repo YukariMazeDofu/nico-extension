@@ -73,7 +73,7 @@ watch ページの `server-response` が [v3](../niconico/watch-page.md#v3-の�
 - 全画面は動画とコントロールの枠（`.player`）に対して行い、画面全体に広げる。動画の枠は画面全体を覆い、動画は縦横比のまま中央に置き、余った周りは背景にする。
 - 横長の動画（`videoWidth > videoHeight`）を全画面にすると、画面の向きを横に固定する（`screen.orientation.lock('landscape')`）。固定できないブラウザ（PC の Chrome など）では何もしない。全画面を解くと固定も解く。
 
-- **確かめ方**: `layout_probe.py` の画面の大きさ 6 種で、`barsX`・`barsY`（黒い帯）が 0、`overflow` が 0 以下、`panel` が 320〜480、860×900 で `narrow: True`。`ext_probe.py` の `layout:` でタイトルとタグの数。`ext_probe.py` の `fullscreen:` が `fullscreen: True`・`stageCoversScreen: True`（動画の枠が画面全体を覆う）で、全画面を解いたあとの `layout:` が `controlsBelowVideo: True`。画面の向きの固定は、実機の Android のブラウザで、縦に持ったまま全画面にすると横向きになり、全画面を解くと縦に戻ることを見る。
+- **確かめ方**: `layout_probe.py` の画面の大きさ 6 種で、`barsX`・`barsY`（黒い帯）が 0、`overflow` が 0 以下、`panel` が 320〜480、860×900 で `narrow: True`。`ext_probe.py` の `layout:` でタイトルとタグの数。`ext_probe.py` の `fullscreen:` が `fullscreen: True`・`stageCoversScreen: True`（動画の枠が画面全体を覆う）で、全画面を解いたあとの `layout:` が `controlsBelowVideo: True`。画面の向きの固定は、`touch_probe.py` の `touch fs:` で `orientationLockTried: True`（headless では固定できず、console に `[nico-ext] orientation lock: NotSupportedError …` が出る）と、実機の Android のブラウザで、縦に持ったまま全画面にすると横向きになり、全画面を解くと縦に戻ることを見る。
 
 ### 動画名のコピー
 
@@ -114,9 +114,9 @@ watch ページの `server-response` が [v3](../niconico/watch-page.md#v3-の�
 - 項目は、全画面・コメントの表示・コントロールの固定（それぞれオン・オフを示す）、音量（スライダー）、再生速度・画質（選んでいる値を示し、選ぶと変わる）、動画名のコピー（[動画名のコピー](#動画名のコピー)と同じ動作）。
 - 右クリック・長押しでは押した位置に、ボタンではボタンの上に開き、動画とコントロールの枠（`.player`）からはみ出さない位置に寄せる。全画面でも開ける。
 - 項目を選ぶと閉じる。音量のスライダーは動かしても閉じない。メニューの外を押す・Esc でも閉じる。Esc はメニューだけを閉じ、オーバーレイは閉じない。
-- 動画の枠では、ブラウザの標準のメニュー（`contextmenu`）を出さない。
+- 動画の枠では、ブラウザの標準のメニュー（`contextmenu`）を出さない。動画の枠で押し始めたタッチの長押しでは、`contextmenu` が動画の枠の外の要素に届いても止める。
 
-- **確かめ方**: `touch_probe.py` の `menu:`（右クリック・長押し・⋮ のボタンで `.menu` が開き、項目が 7 つ。全画面の項目で `fullscreen: True`、速度の 1.5 倍で `rate: 1.5`、Esc でメニューが閉じてオーバーレイが残る、外を押して閉じる、`.player` からはみ出さない）。
+- **確かめ方**: `touch_probe.py` の `menu:`（右クリック・長押し・⋮ のボタンで `.menu` が開き、項目が 7 つ。全画面の項目で `fullscreen: True`、速度の 1.5 倍で `rate: 1.5`、Esc でメニューが閉じてオーバーレイが残る、外を押して閉じる、`.player` からはみ出さない）、`menu fs checked:`（全画面中は全画面の項目が `true`）、`touch long:` の `outsideContextmenuPrevented: True`（動画の枠の長押しの直後に動画の枠の外へ送った `contextmenu` が止まる）。実機の Titanium で、動画の長押しでブラウザのメニューが出ないことを見る。
 
 ### シークバー
 
@@ -358,7 +358,7 @@ https://www.nicovideo.jp/watch/sm39244189?from=400&ref=my_nicoru_passive
 - シークは、長押しになる前に横に 10px 以上動かし、横の移動が縦の移動より大きいときに始まる。動画の枠の幅いっぱい動かすと 90 秒移る。動かしている間は OSD に移る量と位置（`+12秒 (1:23)`）を出し、指を離したときに移る。先頭と末尾を越えない。シーク中に動きが縦になっても続ける。
 - 動画の枠では、ブラウザのスクロール・拡大・文字の選択・長押しの標準のメニューを止める（`touch-action: none`・`user-select: none`・`-webkit-touch-callout: none`）。
 
-- **確かめ方**: `touch_probe.py` の `touch:`（CDP の `Input.dispatchTouchEvent` で操作する。隠れているときのタップで `controlsOpacity` が 1 になり `paused` が変わらない、表示中のタップで `paused` が変わる、右 1/3 のダブルタップで `t` が 10 秒進む・3 回で 20 秒、左 1/3 で 10 秒戻る、中央で `fullscreen: True`、長押しで `.menu` が開く、幅の半分を右へ動かすと離す前は `t` が変わらず、離して `t` が 45 秒進む）。
+- **確かめ方**: `touch_probe.py` の `touch:`（CDP の `Input.dispatchTouchEvent` で操作する。隠れているときのタップで `controlsOpacity` が 1 になり `paused` が変わらない、表示中のタップで `paused` が変わる、`touch fs tap:`（固定のままの全画面で、隠れているときのタップで `controlsOpacity` が 1 になり `paused` が変わらない）、右 1/3 のダブルタップで `t` が 10 秒進む・3 回で 20 秒、左 1/3 で 10 秒戻る、中央で `fullscreen: True`、長押しで `.menu` が開く、幅の半分を右へ動かすと離す前は `t` が変わらず、離して `t` が 45 秒進む）。
 
 ## storage.local のキー
 

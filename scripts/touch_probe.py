@@ -74,6 +74,9 @@ async def main(a):
                       device_scale_factor=2.625) as ctx:
         page = await ctx.new_page()
         page.on("pageerror", lambda e: print("pageerror", e))
+        # 画面の向きの固定は headless では NotSupportedError になり、`[nico-ext] orientation lock: …` が出る
+        lock_logs = []
+        page.on("console", lambda m: "orientation lock" in m.text and lock_logs.append(m.text))
         await page.goto(f"data:text/html,<a href='{watch}'>link</a>")
         await page.click("a")
         await page.wait_for_timeout(6000)
@@ -135,17 +138,32 @@ async def main(a):
 
         await touch.taps(cx, cy, 2)
         await page.wait_for_timeout(800)
-        print("touch fs: ", {"fullscreen": (await state())["fullscreen"]})
+        print("touch fs: ", {"fullscreen": (await state())["fullscreen"], "orientationLockTried": bool(lock_logs)})
+
+        # 全画面（固定のまま）: 再生して隠れるのを待ち、上端の近くのタップで表示だけ
+        await page.evaluate(f"() => {SHADOW}.querySelector('video').play()")
+        await page.wait_for_timeout(3500)
+        hidden = await state()
+        await touch.tap(cx, 100)
+        await page.wait_for_timeout(600)
+        shown = await state()
+        print("touch fs tap:", {"hidden": hidden["controlsOpacity"], "afterTap": shown["controlsOpacity"],
+                                "pausedBefore": hidden["paused"], "pausedAfterTap": shown["paused"]})
+        await page.evaluate(f"() => {SHADOW}.querySelector('video').pause()")
         await page.evaluate("() => document.exitFullscreen()")
         await page.wait_for_timeout(800)
 
         await touch.long_press(cx, cy)
         await page.wait_for_timeout(300)
         opened = await state()
+        # 長押しの `contextmenu` が動画の枠の外の要素に届いたとき
+        outside_prevented = not await page.evaluate(
+            "() => document.body.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, composed: true}))")
         panel = await rect(".panel")
         await touch.tap(panel["x"] + panel["w"] / 2, panel["y"] + panel["h"] - 20)
         await page.wait_for_timeout(300)
-        print("touch long:", {"menu": opened["menu"], "afterOutsideTap": (await state())["menu"]})
+        print("touch long:", {"menu": opened["menu"], "outsideContextmenuPrevented": outside_prevented,
+                              "afterOutsideTap": (await state())["menu"]})
 
         await page.wait_for_timeout(400)
         t0 = (await state())["t"]
@@ -185,6 +203,10 @@ async def main(a):
         await page.wait_for_timeout(800)
         s = await state()
         print("menu fs:  ", {"fullscreen": s["fullscreen"], "menu": s["menu"]})
+        await touch.tap(*await center(".bar .more"))
+        await page.wait_for_timeout(300)
+        checked = await page.evaluate(f"() => {SHADOW}.querySelector('.menu .menu-item').ariaChecked")
+        print("menu fs checked:", {"fullscreenItem": checked})
 
 
 if __name__ == "__main__":
