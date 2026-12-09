@@ -5,7 +5,7 @@
 ## 取得
 
 - `GET https://www.nicovideo.jp/watch/{動画 ID}` を `credentials: 'include'` で取得する（content script の isolated world の `fetch`）。JS の実行は要らない。
-- UA に `Android` を含む要求には `302 → https://sp.nicovideo.jp/watch/{動画 ID}?redirected=1` を返す（`Mobile` の有無・`Sec-CH-UA-Mobile` は関係しない）。`sp.nicovideo.jp` は CORS のヘッダを返さず、`fetch` は `Failed to fetch` になる。拡張は静的な規則でこの要求の `User-Agent` をデスクトップの値に書き換える（[Android のブラウザ](../extension/behavior.md#android-のブラウザ未実装)）。
+- UA に `Android` を含む要求には `302 → https://sp.nicovideo.jp/watch/{動画 ID}?redirected=1` を返す（`Mobile` の有無・`Sec-CH-UA-Mobile` は関係しない）。`sp.nicovideo.jp` は CORS のヘッダを返さず、`fetch` は `Failed to fetch` になる。拡張は静的な規則でこの要求の `User-Agent` をデスクトップの値に書き換える（[Android のブラウザ](../extension/behavior.md#android-のブラウザ)）。
 - HTML の `<meta name="server-response" content="…">`（HTML エスケープされた JSON）を読む。値は `data.response.$watchV4.data` にあり、`meta.code` に結果のコードが入る。`data.response.pcweb`（広告用）は使わない。
 - ログインしていると `viewer` に値が入り、`comment.ng.viewer` にユーザーの NG 設定が入る（拡張は使わない）。それ以外の使う値はログインの有無で変わらない。
 - HTML を読んだ直後に [lazy](#lazy) を呼び、その応答を待ってから `WatchData` を返す。
