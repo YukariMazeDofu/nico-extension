@@ -225,9 +225,11 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
       IDLE_MS,
     );
   };
+  // シャドウルートの中の要素の全画面では、`document.fullscreenElement` はシャドウホストになる
+  const isFullscreen = () => playerBox.matches(':fullscreen');
   const commentFormFocused = () => commentForm.element.querySelector(':focus') instanceof HTMLInputElement;
   /** コントロールが隠れている（重ねる表示か全画面で、操作がない） */
-  const controlsHidden = () => playerBox.classList.contains('idle') && (!pinned || document.fullscreenElement === playerBox);
+  const controlsHidden = () => playerBox.classList.contains('idle') && (!pinned || isFullscreen());
 
   const act: PlayerActions = {
     togglePlay: () => (video.paused ? video.play().catch((e) => log.info(`play() rejected: ${e}`)) : video.pause()),
@@ -269,7 +271,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   const menu = mountMenu(
     playerBox,
     [
-      { kind: 'toggle', label: '全画面', checked: () => document.fullscreenElement === playerBox, run: act.toggleFullscreen },
+      { kind: 'toggle', label: '全画面', checked: isFullscreen, run: act.toggleFullscreen },
       { kind: 'toggle', label: 'コメントを表示', checked: () => comments.visible, run: act.toggleComments },
       { kind: 'toggle', label: 'コントロールを固定', checked: () => pinned, run: act.togglePin },
       { kind: 'range', label: '音量', value: () => (video.muted ? 0 : video.volume), input: act.setVolume },
@@ -342,15 +344,18 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   // タッチは `mountTouch` で扱い、そのあとに来るマウス互換のイベントは無視する
   video.addEventListener('click', () => touch.recent() || act.togglePlay(), { signal });
   video.addEventListener('dblclick', () => touch.recent() || act.toggleFullscreen(), { signal });
-  stage.addEventListener(
+  // 動画の枠で押し始めたタッチの長押しの `contextmenu` は、動画の枠の外に届いても止める
+  window.addEventListener(
     'contextmenu',
     (e) => {
+      const onStage = e.composedPath().includes(stage);
+      if (!onStage && !touch.recent()) return;
       e.preventDefault();
-      if (touch.recent()) return;
+      if (!onStage || touch.recent()) return;
       menu.openAt(e.clientX, e.clientY);
       wake();
     },
-    { signal },
+    { capture: true, signal },
   );
   video.addEventListener('play', renderPlay, { signal });
   video.addEventListener('pause', renderPlay, { signal });
@@ -383,7 +388,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   document.addEventListener(
     'fullscreenchange',
     () => {
-      if (document.fullscreenElement === playerBox) {
+      if (isFullscreen()) {
         if (video.videoWidth > video.videoHeight) lockLandscape();
       } else {
         unlockOrientation();
