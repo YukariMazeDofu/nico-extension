@@ -309,6 +309,9 @@ svg {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 
   .player.idle & {
     cursor: none;
@@ -368,7 +371,9 @@ video {
 }
 
 .controls {
+  container: controls / inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   padding: 0 12px 8px;
   background: var(--player);
@@ -382,19 +387,113 @@ video {
     transition: opacity 0.3s;
   }
 
-  .player:not(.pinned).idle & {
+  .player:is(:not(.pinned), :fullscreen).idle & {
     opacity: 0;
+    pointer-events: none;
   }
 }
 
+/* 左・中央・右の 3 群。中央の群は左右の群の間の中央に置く。幅が足りないときは時間の表示を省略記号で縮める */
 .bar {
   display: flex;
   gap: 4px;
   align-items: center;
 }
 
-.spacer {
-  flex: 1;
+.bar-group {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  align-items: center;
+
+  &:first-child {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  &:nth-child(2) {
+    margin-inline: auto;
+  }
+}
+
+.bar .cbtn {
+  flex-shrink: 0;
+}
+
+@container controls (width < 560px) {
+  .bar :is(.volume, .rate, .quality, .pin) {
+    display: none;
+  }
+}
+
+@container controls (width < 400px) {
+  .bar :is(.mute, .comment-toggle) {
+    display: none;
+  }
+}
+
+/* 右クリック・長押し・⋮ のボタンで開くメニュー。`.player` の中に置き、全画面でも出す */
+.menu {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  min-width: 200px;
+  padding: 6px 0;
+  border-radius: 8px;
+  background: rgb(28 28 28 / 0.95);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.5);
+  color: #f2f2f2;
+  font-size: 14px;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.menu-item {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 14px;
+  color: inherit;
+  text-align: left;
+  white-space: nowrap;
+
+  &:is(button):hover {
+    background: #ffffff1a;
+  }
+
+  &[aria-checked]::after {
+    content: '';
+    width: 30px;
+    height: 16px;
+    border-radius: 8px;
+    background: rgb(255 255 255 / 0.25);
+  }
+
+  &[aria-checked='true']::after {
+    background: var(--accent);
+  }
+
+  @media (pointer: coarse) {
+    min-height: 44px;
+  }
+}
+
+.menu-range {
+  width: 110px;
+  background: linear-gradient(to right, #f2f2f2 var(--level, 100%), rgb(255 255 255 / 0.2) var(--level, 100%));
+}
+
+.menu-select {
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.12);
+  color: inherit;
+  font: 600 13px/1 var(--font-num);
 }
 
 .cbtn {
@@ -430,6 +529,9 @@ option {
 }
 
 .time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-left: 4px;
   color: var(--ctrl);
   font: 600 13px/1 var(--font-num);
@@ -504,6 +606,26 @@ option {
     stroke-width: 2;
     paint-order: stroke;
     overflow: visible;
+  }
+}
+
+/* 指で操作する画面 */
+@media (pointer: coarse) {
+  .cbtn {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .seek {
+    height: 32px;
+  }
+
+  .seek-track {
+    inset-block: 14px;
+  }
+
+  .seek-buffered {
+    inset-block: 11px;
   }
 }
 

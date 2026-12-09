@@ -6,6 +6,11 @@ const PATHS = {
   muted: '<path class="solid" d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/>',
   comment: '<path d="M4 5h16v11H10l-6 4z"/><path d="M8.5 10.5h7"/>',
   dock: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 15.5h17"/>',
+  back5:
+    '<path d="M5.5 8.5A7.5 7.5 0 1 1 4.5 13"/><path d="M5.5 4v4.5H10"/><text class="solid" x="12.5" y="16" font-size="8" font-weight="700" text-anchor="middle">5</text>',
+  forward5:
+    '<path d="M18.5 8.5A7.5 7.5 0 1 0 19.5 13"/><path d="M18.5 4v4.5H14"/><text class="solid" x="11.5" y="16" font-size="8" font-weight="700" text-anchor="middle">5</text>',
+  more: '<path class="solid" d="M10.5 5.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M10.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M10.5 18.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0"/>',
   fullscreen: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   external: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',

@@ -6,8 +6,9 @@ import { mountComments } from './comments';
 import { el, iconButton, setIcon } from './dom';
 import { mountFit } from './fit';
 import { formatCount, formatTime } from './format';
-import { renderHeader, renderPanel } from './info';
+import { copyWatchLink, renderHeader, renderPanel } from './info';
 import { mountLikeBox } from './like';
+import { mountMenu } from './menu';
 import { mountPanel } from './panel';
 import { AUTO_LEVEL, createPlayer } from './player';
 import { mountCommentForm } from './post';
@@ -15,14 +16,21 @@ import { mountResume } from './resume';
 import { mountSeekBar } from './seekbar';
 import { mountSettingsPanel } from './settings-panel';
 import { type PlayerActions, playerShortcuts, shortcutHandler, wheelHandler } from './shortcuts';
+import { mountTouch } from './touch';
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const IDLE_MS = 2500;
 const OSD_MS = 1500;
+const BUTTON_SEEK_SEC = 5;
+const TAP_SEEK_SEC = 10;
+/** 横に動かすシークで、動画の枠の幅いっぱいに当たる秒数 */
+const SCRUB_SPAN_SEC = 90;
 
 export interface PlayerUi {
   /** 処理したキーなら true */
   handleKey(e: KeyboardEvent): boolean;
+  /** メニューを開いていれば閉じて true */
+  closeMenu(): boolean;
   readonly context: Promise<WatchContext>;
 }
 
@@ -51,6 +59,10 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   const controls = el('div', 'controls');
   const seekBar = mountSeekBar(video, signal);
   const play = iconButton('cbtn play', 'play');
+  const back = iconButton('cbtn back', 'back5');
+  back.title = `${BUTTON_SEEK_SEC} 秒戻る (←)`;
+  const forward = iconButton('cbtn forward', 'forward5');
+  forward.title = `${BUTTON_SEEK_SEC} 秒進む (→)`;
   const mute = iconButton('cbtn mute', 'volume');
   const volume = el('input', 'volume');
   volume.type = 'range';
@@ -66,8 +78,16 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   const pin = iconButton('cbtn pin', 'dock');
   const fullscreen = iconButton('cbtn fullscreen', 'fullscreen');
   fullscreen.title = '全画面 (F)';
+  const more = iconButton('cbtn more', 'more');
+  more.title = 'メニュー';
   const bar = el('div', 'bar');
-  bar.append(play, mute, volume, seekBar.timeLabel, el('span', 'spacer'), commentToggle, rate, quality, pin, fullscreen);
+  const barStart = el('div', 'bar-group');
+  barStart.append(play, mute, volume, seekBar.timeLabel);
+  const barCenter = el('div', 'bar-group');
+  barCenter.append(back, forward);
+  const barEnd = el('div', 'bar-group');
+  barEnd.append(commentToggle, rate, quality, pin, fullscreen, more);
+  bar.append(barStart, barCenter, barEnd);
   controls.append(seekBar.element, bar);
   stage.append(video, commentRoot, message, osd);
   playerBox.append(stage, controls);
@@ -172,12 +192,15 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     if (![...rate.options].some((o) => o.value === v)) rate.append(new Option(`${v}x`, v));
     rate.value = v;
   };
-  const renderQuality = () => {
+  const qualityOptions = () => {
     const playing = player.playingQuality;
-    quality.replaceChildren(
-      new Option(playing && player.selectedLevel === AUTO_LEVEL ? `自動 (${playing.label})` : '自動', String(AUTO_LEVEL)),
-      ...player.qualities.map((q) => new Option(q.label, String(q.level))),
-    );
+    return [
+      { label: playing && player.selectedLevel === AUTO_LEVEL ? `自動 (${playing.label})` : '自動', value: String(AUTO_LEVEL) },
+      ...player.qualities.map((q) => ({ label: q.label, value: String(q.level) })),
+    ];
+  };
+  const renderQuality = () => {
+    quality.replaceChildren(...qualityOptions().map((o) => new Option(o.label, o.value)));
     quality.value = String(player.selectedLevel);
   };
   const renderComments = () => {
@@ -197,14 +220,20 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   const wake = () => {
     playerBox.classList.remove('idle');
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => !video.paused && !controls.matches(':focus-within') && playerBox.classList.add('idle'), IDLE_MS);
+    idleTimer = setTimeout(
+      () => !video.paused && !commentFormFocused() && !menu.isOpen && playerBox.classList.add('idle'),
+      IDLE_MS,
+    );
   };
+  const commentFormFocused = () => commentForm.element.querySelector(':focus') instanceof HTMLInputElement;
+  /** コントロールが隠れている（重ねる表示か全画面で、操作がない） */
+  const controlsHidden = () => playerBox.classList.contains('idle') && (!pinned || document.fullscreenElement === playerBox);
 
   const act: PlayerActions = {
     togglePlay: () => (video.paused ? video.play().catch((e) => log.info(`play() rejected: ${e}`)) : video.pause()),
-    seekBy(dt) {
+    seekBy(dt, total = dt) {
       video.currentTime = Math.min(Math.max(video.currentTime + dt, 0), video.duration || 0);
-      showOsd(`${dt > 0 ? '+' : ''}${dt}秒 (${formatTime(video.currentTime)})`);
+      showOsd(`${total > 0 ? '+' : ''}${total}秒 (${formatTime(video.currentTime)})`);
     },
     seekTo(t) {
       video.currentTime = t;
@@ -237,6 +266,63 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
       document.fullscreenElement ? document.exitFullscreen() : playerBox.requestFullscreen().catch((e) => log.warn(`fullscreen: ${e}`)),
     focusCommentForm: () => commentForm.focus(),
   };
+  const menu = mountMenu(
+    playerBox,
+    [
+      { kind: 'toggle', label: '全画面', checked: () => document.fullscreenElement === playerBox, run: act.toggleFullscreen },
+      { kind: 'toggle', label: 'コメントを表示', checked: () => comments.visible, run: act.toggleComments },
+      { kind: 'toggle', label: 'コントロールを固定', checked: () => pinned, run: act.togglePin },
+      { kind: 'range', label: '音量', value: () => (video.muted ? 0 : video.volume), input: act.setVolume },
+      {
+        kind: 'choice',
+        label: '再生速度',
+        options: () => [...rate.options].map((o) => ({ label: o.label, value: o.value })),
+        value: () => String(video.playbackRate),
+        select: (v) => (video.playbackRate = Number(v)),
+      },
+      {
+        kind: 'choice',
+        label: '画質',
+        options: qualityOptions,
+        value: () => String(player.selectedLevel),
+        select: (v) => player.setQuality(Number(v)),
+      },
+      {
+        kind: 'action',
+        label: '動画名をコピー',
+        run: () => player.context.then((ctx) => copyWatchLink(ctx.data, showOsd)).catch(() => {}),
+      },
+    ],
+    { onClose: () => wake(), signal },
+  );
+
+  let hiddenAtDown = false;
+  stage.addEventListener('pointerdown', () => (hiddenAtDown = controlsHidden()), { capture: true, signal });
+  const touch = mountTouch(
+    stage,
+    {
+      tap: () => (hiddenAtDown ? wake() : act.togglePlay()),
+      multiTap(zone, count) {
+        if (zone === 0) {
+          if (count === 2) act.toggleFullscreen();
+          return;
+        }
+        act.seekBy(zone * TAP_SEEK_SEC, zone * TAP_SEEK_SEC * (count - 1));
+      },
+      longPress(x, y) {
+        menu.openAt(x, y);
+        wake();
+      },
+      scrub(fraction, done) {
+        const to = Math.min(Math.max(video.currentTime + fraction * SCRUB_SPAN_SEC, 0), video.duration || 0);
+        const dt = Math.round(to - video.currentTime);
+        showOsd(`${dt > 0 ? '+' : ''}${dt}秒 (${formatTime(to)})`);
+        if (done) video.currentTime = to;
+      },
+    },
+    signal,
+  );
+
   const handleKey = shortcutHandler(playerShortcuts(video, act));
   const handleWheel = wheelHandler(video, act);
 
@@ -253,8 +339,19 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     },
     { passive: false },
   );
-  video.addEventListener('click', act.togglePlay, { signal });
-  video.addEventListener('dblclick', act.toggleFullscreen, { signal });
+  // タッチは `mountTouch` で扱い、そのあとに来るマウス互換のイベントは無視する
+  video.addEventListener('click', () => touch.recent() || act.togglePlay(), { signal });
+  video.addEventListener('dblclick', () => touch.recent() || act.toggleFullscreen(), { signal });
+  stage.addEventListener(
+    'contextmenu',
+    (e) => {
+      e.preventDefault();
+      if (touch.recent()) return;
+      menu.openAt(e.clientX, e.clientY);
+      wake();
+    },
+    { signal },
+  );
   video.addEventListener('play', renderPlay, { signal });
   video.addEventListener('pause', renderPlay, { signal });
   video.addEventListener('volumechange', renderVolume, { signal });
@@ -268,6 +365,12 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     { signal },
   );
   play.addEventListener('click', act.togglePlay);
+  back.addEventListener('click', () => act.seekBy(-BUTTON_SEEK_SEC));
+  forward.addEventListener('click', () => act.seekBy(BUTTON_SEEK_SEC));
+  more.addEventListener('click', () => {
+    menu.openAbove(more);
+    wake();
+  });
   mute.addEventListener('click', act.toggleMute);
   volume.addEventListener('input', () => act.setVolume(Number(volume.value)));
   rate.addEventListener('change', () => (video.playbackRate = Number(rate.value)));
@@ -276,6 +379,18 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   fullscreen.addEventListener('click', act.toggleFullscreen);
   pin.addEventListener('click', act.togglePin);
   playerBox.addEventListener('pointermove', wake);
+  playerBox.addEventListener('pointerdown', wake);
+  document.addEventListener(
+    'fullscreenchange',
+    () => {
+      if (document.fullscreenElement === playerBox) {
+        if (video.videoWidth > video.videoHeight) lockLandscape();
+      } else {
+        unlockOrientation();
+      }
+    },
+    { signal },
+  );
   signal.addEventListener(
     'abort',
     () => {
@@ -299,6 +414,20 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
       wake();
       return true;
     },
+    closeMenu: () => menu.close(),
     context: player.context,
   };
+}
+
+/** 画面の向きを横に固定する。固定できないブラウザ（PC の Chrome など）では何もしない */
+function lockLandscape() {
+  (screen.orientation as ScreenOrientation & { lock?(o: string): Promise<void> })
+    .lock?.('landscape')
+    .catch((e) => log.debug(`orientation lock: ${e}`));
+}
+
+function unlockOrientation() {
+  try {
+    screen.orientation.unlock();
+  } catch {}
 }

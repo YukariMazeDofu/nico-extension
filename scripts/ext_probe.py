@@ -59,7 +59,7 @@ FULLSCREEN = f"""() => {{ const r = {SHADOW}; const b = r.querySelector('.stage'
 
 
 async def check_layout(page):
-    """上段・右パネルといいね！の欄の表示、コントロールの位置と H での切り替え、右パネル上のホイール、全画面での動画の枠とコントロールの重ねを確かめる。"""
+    """上段・右パネルといいね！の欄の表示、コントロールの位置と H での切り替え、右パネル上のホイール、全画面での動画の枠とコントロールの重ね、全画面のボタンのあとにコントロールが隠れることを確かめる。"""
     print("layout:", await page.evaluate(LAYOUT))
     await page.keyboard.press("h")
     await page.mouse.move(400, 300)
@@ -79,6 +79,13 @@ async def check_layout(page):
     await page.keyboard.press("f")
     await page.wait_for_timeout(700)
     print("fullscreen:", await page.evaluate(FULLSCREEN))
+    await page.keyboard.press("f")
+    await page.wait_for_timeout(700)
+    # 固定のまま全画面のボタンで全画面にすると、ボタンにフォーカスが残っても隠れる
+    await page.locator("nico-ext-overlay").locator(".bar .fullscreen").click()
+    await page.wait_for_timeout(3500)
+    print("fullscreen idle:", await page.evaluate(f"""() => ({{fullscreen: !!document.fullscreenElement,
+      controlsOpacity: getComputedStyle({SHADOW}.querySelector('.controls')).opacity}})"""))
     await page.keyboard.press("f")
     await page.wait_for_timeout(700)
     print("layout:", await page.evaluate(LAYOUT))

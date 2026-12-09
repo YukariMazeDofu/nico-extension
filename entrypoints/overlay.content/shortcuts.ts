@@ -5,7 +5,8 @@ const WHEEL_STEP_PX = 50;
 
 export interface PlayerActions {
   togglePlay(): void;
-  seekBy(seconds: number): void;
+  /** `total` は OSD に出す移動の量（既定は `seconds`） */
+  seekBy(seconds: number, total?: number): void;
   seekTo(seconds: number): void;
   setVolume(volume: number): void;
   toggleMute(): void;
