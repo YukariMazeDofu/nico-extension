@@ -38,6 +38,16 @@
 
 - **確かめ方**: `visited_probe.py`。開いた動画のリンクの文字色が `(70, 70, 70)` → `(192, 192, 192)`、開いていない動画は変わらない。`url unchanged: True`・`history unchanged: True`。
 
+### Android のブラウザ（未実装）
+
+Android のブラウザ（UA に `Android` を含む。Titanium など）でも、ブラウザの「PC 版サイト」に切り替えずに、[直接開いた](#直接開く)動画を再生する。
+
+- `www.nicovideo.jp` は UA に `Android` を含む要求のページを `sp.nicovideo.jp` へ 302 でリダイレクトする（[watch-page.md](../niconico/watch-page.md#取得)）。
+- 静的な declarativeNetRequest の規則（`public/rules.json`）で、`xmlhttprequest` の `https://www.nicovideo.jp/watch/` への要求の `User-Agent` を `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36` に書き換える。規則はどの環境でも有効。
+- 対象は直接開いたときだけ。[リンクのクリック](#リンクのクリック)と[公式で開く](#公式で開く)は、ページ自体が `sp.nicovideo.jp` へ移るため、PC 版サイトに切り替えたときだけ動く。
+
+- **確かめ方**: `direct_probe.py --android`。Android の UA の Chromium で、外部ページから遷移したときに `overlay: True`・`t` が進む・アドレスバーが `/watch/{id}`。
+
 ### v3 の検知
 
 watch ページの `server-response` が [v3](../niconico/watch-page.md#v3-の検知) のとき、オーバーレイに「ニコニコ動画の視聴の仕組みが変わりました。拡張の更新が必要です。「公式で開く」で再生できます」と出し、再生しない。console に `[nico-ext] watch api v3 detected` を出す。
