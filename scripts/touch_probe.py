@@ -1,0 +1,194 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+"""拡張を読み込んだ headless Chromium（未ログイン、Android の UA・412×915 のモバイルの画面・タッチ有効）で、タッチの操作とメニューを確かめる。
+viewport の幅、バーの項目と大きさ・5 秒戻る・進むのボタン、タップ・ダブルタップ・長押し・横に動かすシーク、メニュー（右クリック・長押し・⋮ のボタン、項目、Esc と外の押下）を見る。
+タッチは CDP の `Input.dispatchTouchEvent` で送る。
+usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/touch_probe.py .output/chrome-mv3 <video_id>"""
+import argparse
+import asyncio
+
+from probe_common import SHADOW, launch
+
+ANDROID_UA = "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+BAR_ITEMS = ["play", "mute", "volume", "time", "back", "forward", "comment-toggle", "rate", "quality", "pin", "fullscreen", "more"]
+RECT = f"""(sel) => {{ const r = {SHADOW}.querySelector(sel).getBoundingClientRect();
+    return {{x: r.x, y: r.y, w: r.width, h: r.height}}; }}"""
+STATE = f"""() => {{ const s = {SHADOW}; const v = s?.querySelector('video'); const m = s?.querySelector('.menu');
+    return {{overlay: !!s, t: v ? +v.currentTime.toFixed(1) : null, paused: v?.paused ?? null,
+      rate: v?.playbackRate ?? null, fullscreen: !!document.fullscreenElement,
+      controlsOpacity: s ? +getComputedStyle(s.querySelector('.controls')).opacity : null,
+      menu: !!m && !m.hidden}}; }}"""
+BAR = f"""(items) => {{ const s = {SHADOW}; const c = s.querySelector('.controls').getBoundingClientRect();
+    const shown = {{}}; let inside = true;
+    for (const name of items) {{
+      const r = s.querySelector('.bar .' + name).getBoundingClientRect();
+      shown[name] = r.width > 0;
+      if (r.width > 0 && (r.left < c.left - 0.5 || r.right > c.right + 0.5)) inside = false;
+    }}
+    const fs = s.querySelector('.fullscreen').getBoundingClientRect();
+    return {{controls: Math.round(c.width), inside, shown, button: [fs.width, fs.height]}}; }}"""
+MENU = f"""() => {{ const s = {SHADOW}; const m = s.querySelector('.menu'); const p = s.querySelector('.player').getBoundingClientRect();
+    const r = m.getBoundingClientRect();
+    return {{items: m.children.length, labels: [...m.children].map((c) => c.textContent.trim().split(/\\s/)[0]),
+      insidePlayer: r.left >= p.left && r.top >= p.top && r.right <= p.right + 0.5 && r.bottom <= p.bottom + 0.5}}; }}"""
+
+
+class Touch:
+    def __init__(self, cdp):
+        self.cdp = cdp
+
+    async def send(self, kind, points):
+        await self.cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y} for x, y in points]})
+
+    async def tap(self, x, y, hold=50):
+        await self.send("touchStart", [(x, y)])
+        await asyncio.sleep(hold / 1000)
+        await self.send("touchEnd", [])
+
+    async def taps(self, x, y, n):
+        for i in range(n):
+            if i:
+                await asyncio.sleep(0.08)
+            await self.tap(x, y)
+
+    async def long_press(self, x, y):
+        await self.send("touchStart", [(x, y)])
+        await asyncio.sleep(0.6)
+        await self.send("touchEnd", [])
+
+    async def drag(self, x0, x1, y, before_end):
+        await self.send("touchStart", [(x0, y)])
+        for i in range(1, 11):
+            await self.send("touchMove", [(x0 + (x1 - x0) * i / 10, y)])
+            await asyncio.sleep(0.02)
+        mid = await before_end()
+        await self.send("touchEnd", [])
+        return mid
+
+
+async def main(a):
+    watch = f"https://www.nicovideo.jp/watch/{a.video_id}"
+    async with launch(a.ext, user_agent=ANDROID_UA, viewport={"width": 412, "height": 915}, is_mobile=True, has_touch=True,
+                      device_scale_factor=2.625) as ctx:
+        page = await ctx.new_page()
+        page.on("pageerror", lambda e: print("pageerror", e))
+        await page.goto(f"data:text/html,<a href='{watch}'>link</a>")
+        await page.click("a")
+        await page.wait_for_timeout(6000)
+        touch = Touch(await ctx.new_cdp_session(page))
+        state = lambda: page.evaluate(STATE)
+        rect = lambda sel: page.evaluate(RECT, sel)
+
+        async def center(sel):
+            r = await rect(sel)
+            return r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+
+        print("viewport:", await page.evaluate("() => ({innerWidth, coarse: matchMedia('(pointer: coarse)').matches})"))
+        print("bar:     ", await page.evaluate(BAR, BAR_ITEMS))
+
+        # 再生して読み込ませてから止め、5 秒戻る・進むのボタン
+        await touch.tap(*await center(".bar .play"))
+        await page.wait_for_timeout(4000)
+        await touch.tap(*await center(".bar .play"))
+        await page.wait_for_timeout(500)
+        s0 = await state()
+        await touch.tap(*await center(".bar .forward"))
+        await page.wait_for_timeout(300)
+        s1 = await state()
+        await touch.tap(*await center(".bar .back"))
+        await page.wait_for_timeout(300)
+        s2 = await state()
+        print("bar seek: ", {"paused": s0["paused"], "forward": round(s1["t"] - s0["t"], 1), "back": round(s2["t"] - s1["t"], 1)})
+
+        stage = await rect(".stage")
+        cy = stage["y"] + stage["h"] / 2
+        cx = stage["x"] + stage["w"] / 2
+        right = stage["x"] + stage["w"] * 0.85
+        left = stage["x"] + stage["w"] * 0.15
+
+        # タップ: 重ねる表示（H）で再生して隠れるのを待つ。重ねたコントロールに当たらない上端の近くを押す
+        top = stage["y"] + stage["h"] * 0.15
+        await page.keyboard.press("h")
+        await touch.tap(*await center(".bar .play"))
+        await page.wait_for_timeout(3500)
+        hidden = await state()
+        await touch.tap(cx, top)
+        await page.wait_for_timeout(600)
+        shown = await state()
+        await touch.tap(cx, top)
+        await page.wait_for_timeout(600)
+        toggled = await state()
+        print("touch tap:", {"hidden": hidden["controlsOpacity"], "afterTap": shown["controlsOpacity"],
+                             "pausedBefore": hidden["paused"], "pausedAfterTap": shown["paused"], "pausedAfterSecondTap": toggled["paused"]})
+        await page.keyboard.press("h")
+
+        async def seek_taps(x, n):
+            await page.wait_for_timeout(400)
+            t0 = (await state())["t"]
+            await touch.taps(x, cy, n)
+            await page.wait_for_timeout(500)
+            return round((await state())["t"] - t0, 1)
+
+        print("touch dbl:", {"right2": await seek_taps(right, 2), "right3": await seek_taps(right, 3), "left2": await seek_taps(left, 2)})
+
+        await touch.taps(cx, cy, 2)
+        await page.wait_for_timeout(800)
+        print("touch fs: ", {"fullscreen": (await state())["fullscreen"]})
+        await page.evaluate("() => document.exitFullscreen()")
+        await page.wait_for_timeout(800)
+
+        await touch.long_press(cx, cy)
+        await page.wait_for_timeout(300)
+        opened = await state()
+        panel = await rect(".panel")
+        await touch.tap(panel["x"] + panel["w"] / 2, panel["y"] + panel["h"] - 20)
+        await page.wait_for_timeout(300)
+        print("touch long:", {"menu": opened["menu"], "afterOutsideTap": (await state())["menu"]})
+
+        await page.wait_for_timeout(400)
+        t0 = (await state())["t"]
+        mid = await touch.drag(stage["x"] + stage["w"] * 0.25, stage["x"] + stage["w"] * 0.75, cy, state)
+        await page.wait_for_timeout(500)
+        t1 = (await state())["t"]
+        print("touch drag:", {"beforeEnd": round(mid["t"] - t0, 1), "afterEnd": round(t1 - t0, 1),
+                              "osd": await page.evaluate(f"() => {SHADOW}.querySelector('.osd').textContent")})
+
+        # メニュー: 右クリック（タッチの直後はマウス互換のイベントとして無視するので待つ）
+        await page.wait_for_timeout(1000)
+        await page.mouse.click(stage["x"] + stage["w"] - 5, stage["y"] + stage["h"] - 5, button="right")
+        await page.wait_for_timeout(300)
+        print("menu right:", {"menu": (await state())["menu"], **await page.evaluate(MENU)})
+        await page.keyboard.press("Escape")
+        await page.wait_for_timeout(300)
+        s = await state()
+        print("menu esc: ", {"menu": s["menu"], "overlay": s["overlay"]})
+
+        more = await center(".bar .more")
+        await touch.tap(*more)
+        await page.wait_for_timeout(300)
+        print("menu more:", {"menu": (await state())["menu"], **await page.evaluate(MENU)})
+        await page.locator("nico-ext-overlay").locator(".menu .menu-select").first.select_option("1.5")
+        await page.wait_for_timeout(300)
+        s = await state()
+        print("menu rate:", {"rate": s["rate"], "menu": s["menu"]})
+        await touch.tap(*more)
+        await page.wait_for_timeout(300)
+        await touch.tap(*more)
+        await page.wait_for_timeout(300)
+        print("menu toggle:", {"menu": (await state())["menu"]})
+
+        await touch.tap(*more)
+        await page.wait_for_timeout(300)
+        await page.locator("nico-ext-overlay").locator(".menu .menu-item").first.click()
+        await page.wait_for_timeout(800)
+        s = await state()
+        print("menu fs:  ", {"fullscreen": s["fullscreen"], "menu": s["menu"]})
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ext")
+    ap.add_argument("video_id")
+    asyncio.run(main(ap.parse_args()))

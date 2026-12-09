@@ -45,8 +45,9 @@ Android のブラウザ（UA に `Android` を含む。Titanium など）でも�
 - `www.nicovideo.jp` は UA に `Android` を含む要求のページを `sp.nicovideo.jp` へ 302 でリダイレクトする（[watch-page.md](../niconico/watch-page.md#取得)）。
 - 静的な declarativeNetRequest の規則（`public/rules.json`）で、`xmlhttprequest` の `https://www.nicovideo.jp/watch/` への要求の `User-Agent` を `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36` に書き換える。規則はどの環境でも有効。
 - 対象は直接開いたときだけ。[リンクのクリック](#リンクのクリック)と[公式で開く](#公式で開く)は、ページ自体が `sp.nicovideo.jp` へ移るため、PC 版サイトに切り替えたときだけ動く。
+- オーバーレイを開いている間は、`<meta name="viewport" content="width=device-width, initial-scale=1">` をページに置き、端末の幅で描く。もとの viewport の meta があれば、閉じたときにその内容に戻す。なければ置いた meta を除く。
 
-- **確かめ方**: `direct_probe.py --android`。Android の UA の Chromium で、外部ページから遷移したときに `overlay: True`、Space で再生して `t` が進む・アドレスバーが `/watch/{id}`。
+- **確かめ方**: `direct_probe.py --android`。Android の UA の Chromium で、外部ページから遷移したときに `overlay: True`、Space で再生して `t` が進む・アドレスバーが `/watch/{id}`。`touch_probe.py` の `viewport:`（Android の UA・412×915 のモバイルの画面で `innerWidth` が 412）。
 
 ### v3 の検知
 
@@ -70,8 +71,9 @@ watch ページの `server-response` が [v3](../niconico/watch-page.md#v3-の�
 - 動画の枠を動画の縦横比（`videoWidth` / `videoHeight`、読み込み前は 16:9）に合わせる。横に余った幅はパネル（320〜480px）に回し、それでも余る分は左右の余白にして中央に寄せる。縦に余った分は、コントロールを動画のすぐ下に付けて、その下を背景にする。
 - 画面の幅が 900px 以下では、パネルを動画の下（画面の高さの 30% 以上）に置く。
 - 全画面は動画とコントロールの枠（`.player`）に対して行い、画面全体に広げる。動画の枠は画面全体を覆い、動画は縦横比のまま中央に置き、余った周りは背景にする。
+- 横長の動画（`videoWidth > videoHeight`）を全画面にすると、画面の向きを横に固定する（`screen.orientation.lock('landscape')`）。固定できないブラウザ（PC の Chrome など）では何もしない。全画面を解くと固定も解く。
 
-- **確かめ方**: `layout_probe.py` の画面の大きさ 6 種で、`barsX`・`barsY`（黒い帯）が 0、`overflow` が 0 以下、`panel` が 320〜480、860×900 で `narrow: True`。`ext_probe.py` の `layout:` でタイトルとタグの数。`ext_probe.py` の `fullscreen:` が `fullscreen: True`・`stageCoversScreen: True`（動画の枠が画面全体を覆う）で、全画面を解いたあとの `layout:` が `controlsBelowVideo: True`。
+- **確かめ方**: `layout_probe.py` の画面の大きさ 6 種で、`barsX`・`barsY`（黒い帯）が 0、`overflow` が 0 以下、`panel` が 320〜480、860×900 で `narrow: True`。`ext_probe.py` の `layout:` でタイトルとタグの数。`ext_probe.py` の `fullscreen:` が `fullscreen: True`・`stageCoversScreen: True`（動画の枠が画面全体を覆う）で、全画面を解いたあとの `layout:` が `controlsBelowVideo: True`。画面の向きの固定は、実機の Android のブラウザで、縦に持ったまま全画面にすると横向きになり、全画面を解くと縦に戻ることを見る。
 
 ### 動画名のコピー
 
@@ -90,15 +92,31 @@ watch ページの `server-response` が [v3](../niconico/watch-page.md#v3-の�
 
 ### コントロール
 
-- 動画の下に、シークバー、コントロールのバー（再生、ミュートと音量、時間、コメントの表示、再生速度、画質、コントロールの固定、全画面）、投稿欄を置く。
-- H キーかバーのボタンで、動画に重ねて 2.5 秒操作がないと隠す表示に切り替わる。重ねる表示でも、停止中とコントロール内にフォーカスがある間は隠さない。
-- 全画面では、固定の設定にかかわらずコントロールを動画の下端に重ねて置く。
+- 動画の下に、シークバー、コントロールのバー、投稿欄を置く。
+- バーには、左から再生・ミュートと音量・時間を置き、中央に 5 秒戻る・5 秒進む、右端に寄せてコメントの表示・再生速度・画質・コントロールの固定・全画面・[メニュー](#メニュー)（⋮）を置く。
+- 5 秒戻る・進むのボタンは ← / → キーと同じく、位置を移して OSD に出す。
+- コントロールの幅が 560px 未満では、音量のスライダー・再生速度・画質・コントロールの固定をバーから外す。400px 未満では、さらにミュートとコメントの表示を外す。外したものはメニューで操作する。
+- 指で操作する画面（`(pointer: coarse)`）では、バーのボタンを 44×44px にし、シークバーの操作できる範囲を高さ 32px に広げる。
+- H キーかバーのボタンで、動画に重ねて 2.5 秒操作がないと隠す表示に切り替わる。操作は、ポインターの移動と押下、ショートカットのキー、ホイール。
+- 全画面では、固定の設定にかかわらずコントロールを動画の下端に重ね、2.5 秒操作がないと隠す。
+- 重ねる表示と全画面では、停止中、コメントの入力欄にフォーカスがある間、メニューを開いている間は隠さない。ボタンや選択肢に残ったフォーカスでは隠すのを止めない。
 - 音量・位置・速度などを変えると、動画の上部に値を 1.5 秒出す（OSD）。投稿・ニコる・いいね！の失敗も OSD に出す。
-- 動画のクリックで再生・一時停止、ダブルクリックで全画面。
+- マウスでは、動画のクリックで再生・一時停止、ダブルクリックで全画面、右クリックで[メニュー](#メニュー)。タッチの操作は[タッチ](#タッチ)のとおり。
 - 再生速度は 0.5・0.75・1・1.25・1.5・1.75・2 倍。
 - 画質は「自動（再生中の画質）」と各画質。
 
-- **確かめ方**: `ext_probe.py` の `layout after h`（`pinned: False`）、`layout after idle`（`controlsOpacity` が 0）、`layout after h again`（`controlsBelowVideo: True`）、`quality lowest:`（`h` が最も低い画質）。`post_probe.py` の `unpinned, focused, idle` で `controlsOpacity` が 1。
+- **確かめ方**: `ext_probe.py` の `layout after h`（`pinned: False`）、`layout after idle`（`controlsOpacity` が 0）、`layout after h again`（`controlsBelowVideo: True`）、`quality lowest:`（`h` が最も低い画質）、`fullscreen idle:`（固定のまま全画面ボタンを押して 2.5 秒後に `controlsOpacity` が 0）。`post_probe.py` の `unpinned, focused, idle` で `controlsOpacity` が 1。`touch_probe.py` の `bar:`（5 秒戻る・進むのボタンで `t` が 5 秒ずつ動く、412px の幅で全画面とメニューのボタンがバーの中に収まり、ミュート・音量のスライダー・コメントの表示・速度・画質・固定が出ない、ボタンが 44px）。
+
+### メニュー
+
+動画の右クリック、タッチの長押し、バーのメニューのボタン（⋮）で開く。
+
+- 項目は、全画面・コメントの表示・コントロールの固定（それぞれオン・オフを示す）、音量（スライダー）、再生速度・画質（選んでいる値を示し、選ぶと変わる）、動画名のコピー（[動画名のコピー](#動画名のコピー)と同じ動作）。
+- 右クリック・長押しでは押した位置に、ボタンではボタンの上に開き、動画とコントロールの枠（`.player`）からはみ出さない位置に寄せる。全画面でも開ける。
+- 項目を選ぶと閉じる。音量のスライダーは動かしても閉じない。メニューの外を押す・Esc でも閉じる。Esc はメニューだけを閉じ、オーバーレイは閉じない。
+- 動画の枠では、ブラウザの標準のメニュー（`contextmenu`）を出さない。
+
+- **確かめ方**: `touch_probe.py` の `menu:`（右クリック・長押し・⋮ のボタンで `.menu` が開き、項目が 7 つ。全画面の項目で `fullscreen: True`、速度の 1.5 倍で `rate: 1.5`、Esc でメニューが閉じてオーバーレイが残る、外を押して閉じる、`.player` からはみ出さない）。
 
 ### シークバー
 
@@ -304,6 +322,7 @@ https://www.nicovideo.jp/watch/sm39244189?from=400&ref=my_nicoru_passive
 | Enter | コメントの入力欄に移る |
 | Esc | 閉じる（全画面中はブラウザが全画面を解除する） |
 
+- [メニュー](#メニュー)を開いているときの Esc は、メニューだけを閉じる。
 - `shortcuts.ts` の `playerShortcuts` は、Esc を除いてこの表のとおりに定義する。
 - 入力欄（`type=text`）と設定のスライダーでは、キーをそのまま使う。Esc でそこから抜ける。
 
@@ -320,6 +339,26 @@ https://www.nicovideo.jp/watch/sm39244189?from=400&ref=my_nicoru_passive
 | Ctrl + ホイール | 再生速度を 1 段階上げる・下げる（上で上げる） |
 
 - **確かめ方**: `ext_probe.py` の `wheel …` の各行（修飾キーなし・Shift・Ctrl で音量・位置・速度が変わり、OSD に値が出る）。
+
+### タッチ
+
+動画の枠への `pointerType` が `touch` の操作。マウスとペンは[コントロール](#コントロール)のとおり。
+
+| 操作 | 動作 |
+| --- | --- |
+| タップ | コントロールが隠れているときは表示するだけ。表示しているときは再生・一時停止 |
+| ダブルタップ | 動画の枠の左 1/3 で 10 秒戻る、右 1/3 で 10 秒進む、中央で全画面 |
+| 長押し | [メニュー](#メニュー)を開く |
+| 押したまま横に動かす | シーク |
+
+- タップは、押してから 10px 以上動かさずに 400ms 未満で離すこと。前のタップから 200ms 以内・30px 以内のタップを続けたタップとする。
+- シングルタップの動作は、続くタップがないことを 200ms 待ってから行う。
+- 左右のダブルタップのあとも続けてタップすると、タップのたびに 10 秒ずつ移る。OSD には続けたタップの合計（`-30秒 (1:23)`）を出す。
+- 長押しは、押してから 10px 以上動かさずに 400ms 経つこと。指を離す前にメニューを開く。
+- シークは、長押しになる前に横に 10px 以上動かし、横の移動が縦の移動より大きいときに始まる。動画の枠の幅いっぱい動かすと 90 秒移る。動かしている間は OSD に移る量と位置（`+12秒 (1:23)`）を出し、指を離したときに移る。先頭と末尾を越えない。シーク中に動きが縦になっても続ける。
+- 動画の枠では、ブラウザのスクロール・拡大・文字の選択・長押しの標準のメニューを止める（`touch-action: none`・`user-select: none`・`-webkit-touch-callout: none`）。
+
+- **確かめ方**: `touch_probe.py` の `touch:`（CDP の `Input.dispatchTouchEvent` で操作する。隠れているときのタップで `controlsOpacity` が 1 になり `paused` が変わらない、表示中のタップで `paused` が変わる、右 1/3 のダブルタップで `t` が 10 秒進む・3 回で 20 秒、左 1/3 で 10 秒戻る、中央で `fullscreen: True`、長押しで `.menu` が開く、幅の半分を右へ動かすと離す前は `t` が変わらず、離して `t` が 45 秒進む）。
 
 ## storage.local のキー
 

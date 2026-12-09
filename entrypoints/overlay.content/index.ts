@@ -83,6 +83,7 @@ export default defineContentScript({
           const { signal } = controller;
           const theme = mountThemeSwitch(backdrop, signal);
           playerUi = mountPlayerUi(backdrop, videoId, { actions: [theme, official, button], signal, from });
+          if (navigator.userAgent.includes('Android')) fitViewportToDevice(signal);
           return controller;
         },
         onRemove(controller) {
@@ -140,7 +141,7 @@ export default defineContentScript({
           return;
         }
         if (e.key === 'Escape') {
-          if (!document.fullscreenElement) close?.();
+          if (!playerUi.closeMenu() && !document.fullscreenElement) close?.();
         } else if (playerUi.handleKey(e)) {
           e.preventDefault();
         }
@@ -149,3 +150,12 @@ export default defineContentScript({
     );
   },
 });
+
+/** `signal` の abort まで、ページを端末の幅で描く。もとの viewport の meta は abort で戻す */
+function fitViewportToDevice(signal: AbortSignal) {
+  const existing = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  const meta = existing ?? document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'viewport' }));
+  const original = existing?.content;
+  meta.content = 'width=device-width, initial-scale=1';
+  signal.addEventListener('abort', () => (original === undefined ? meta.remove() : (meta.content = original)), { once: true });
+}

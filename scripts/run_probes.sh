@@ -1,12 +1,12 @@
 #!/bin/sh
 # Playwright の Chromium を入れてからプローブを同時に流し、各プローブの出力を <outdir>/<name>.txt に保存する。拡張は .output/chrome-mv3 のビルドを使う。
-# usage: [PLAYWRIGHT_BROWSERS_PATH=<dir>] sh scripts/run_probes.sh <outdir> [ext direct visited layout post list ng heatmap resume description title]
+# usage: [PLAYWRIGHT_BROWSERS_PATH=<dir>] sh scripts/run_probes.sh <outdir> [ext direct visited layout post list ng heatmap resume description title touch]
 OUT=$1
 shift
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
 cd "$(dirname "$0")/.." || exit 1
 E=.output/chrome-mv3
-PROBES=${*:-"ext direct visited layout post list ng heatmap resume description title"}
+PROBES=${*:-"ext direct visited layout post list ng heatmap resume description title touch"}
 R=scripts/requirements.txt
 
 uv run --with-requirements $R playwright install chromium || exit 1
@@ -31,6 +31,7 @@ for p in $PROBES; do
     resume) run resume scripts/resume_probe.py $E sm9 ;;
     description) run description scripts/description_probe.py $E sm46878133 ;;
     title) run title scripts/title_probe.py $E sm46878133 ;;
+    touch) run touch scripts/touch_probe.py $E sm9 ;;
   esac &
 done
 wait

@@ -85,6 +85,14 @@ function stat(name: IconName, label: string, value: number) {
 /** `[動画名](URL)`。動画名の `\`・`[`・`]` は前に `\` を付ける。 */
 const markdownLink = (title: string, url: string) => `[${title.replace(/[\\[\]]/g, '\\$&')}](${url})`;
 
+/** 動画名と URL を Markdown のリンクの形でクリップボードにコピーし、結果を `notify` に渡す。 */
+export function copyWatchLink(w: WatchData, notify: (msg: string) => void) {
+  navigator.clipboard.writeText(markdownLink(w.title, watchUrl(w.videoId))).then(
+    () => notify('リンクをコピーしました'),
+    () => notify('リンクをコピーできませんでした'),
+  );
+}
+
 /** 上段: タイトル・投稿日時と各カウント（いいね！を除く）・タグ。タイトルを押すと Markdown のリンクをコピーし、結果を `notify` に渡す。 */
 export function renderHeader(root: HTMLElement, w: WatchData, notify: (msg: string) => void) {
   const { info } = w;
@@ -106,12 +114,7 @@ export function renderHeader(root: HTMLElement, w: WatchData, notify: (msg: stri
   }
   const title = el('h1', 'title', w.title);
   title.title = `${w.title}\nクリックで Markdown のリンクをコピー`;
-  title.addEventListener('click', () =>
-    navigator.clipboard.writeText(markdownLink(w.title, watchUrl(w.videoId))).then(
-      () => notify('リンクをコピーしました'),
-      () => notify('リンクをコピーできませんでした'),
-    ),
-  );
+  title.addEventListener('click', () => copyWatchLink(w, notify));
   root.replaceChildren(title, meta, tags);
 }
 
