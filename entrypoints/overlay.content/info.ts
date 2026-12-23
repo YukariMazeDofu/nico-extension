@@ -138,7 +138,6 @@ export function renderPanel(root: HTMLElement, { info, ownerAndSeries }: WatchDa
   const ownerSlot = el('div', 'owner');
   const facts = el('dl', 'facts');
   if (info.genre) facts.append(el('dt', '', 'ジャンル'), el('dd', '', info.genre));
-  facts.hidden = !facts.childElementCount;
   const description = el('div', 'description');
   description.append(sanitizeDescription(info.description));
   description.addEventListener('click', (e) => {
@@ -150,6 +149,5 @@ export function renderPanel(root: HTMLElement, { info, ownerAndSeries }: WatchDa
     if (owner) ownerSlot.replaceWith(ownerLink(owner));
     else ownerSlot.remove();
     if (series) facts.append(...seriesFact(series));
-    facts.hidden = !facts.childElementCount;
   });
 }

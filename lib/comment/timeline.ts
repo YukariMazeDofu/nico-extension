@@ -14,7 +14,9 @@ export interface RenderView {
 
 /** 描画器。座標は配置の座標系で渡す。 */
 export interface CommentRenderer {
+  /** 倍率が変わったら、表示中のものをすべて捨てる */
   setView(view: RenderView): void;
+  /** 表示中のものなら、描いたものを使い回して重なりを最も上にする */
   show(c: PlacedComment): void;
   hide(c: PlacedComment): void;
   /** 動画の時刻で描き直す */
@@ -54,21 +56,17 @@ export class CommentTimeline {
       if (c.endMs > nowMs) this.show(c);
     }
     for (const c of this.shown) {
-      if (c.endMs <= nowMs) {
-        this.renderer.hide(c);
-        this.shown.delete(c);
-      }
+      if (c.endMs <= nowMs) this.hide(c);
     }
     this.renderer.frame(nowMs);
   }
 
-  /** 表示中のコメントを捨てて、`nowMs` の時点から並べ直す。 */
+  /** `nowMs` の時点で表示するものだけにし、`startMs` の順に重ね直す。 */
   seek(nowMs: number) {
-    this.clear();
     this.next = countUpTo(this.comments, nowMs + LOOKAHEAD_MS, (c) => c.startMs);
-    for (const c of this.comments.slice(0, this.next)) {
-      if (c.endMs > nowMs) this.show(c);
-    }
+    const visible = new Set(this.comments.slice(0, this.next).filter((c) => c.endMs > nowMs));
+    for (const c of this.shown.difference(visible)) this.hide(c);
+    for (const c of visible) this.show(c);
   }
 
   clear() {
@@ -80,5 +78,10 @@ export class CommentTimeline {
   private show(c: PlacedComment) {
     this.renderer.show(c);
     this.shown.add(c);
+  }
+
+  private hide(c: PlacedComment) {
+    this.renderer.hide(c);
+    this.shown.delete(c);
   }
 }

@@ -948,6 +948,10 @@ option {
   margin: 0;
   font-size: 13px;
 
+  &:empty {
+    display: none;
+  }
+
   & dt {
     color: var(--fg-3);
   }

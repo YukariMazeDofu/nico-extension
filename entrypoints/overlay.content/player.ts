@@ -8,6 +8,7 @@ import { type DomandVariant, fetchHlsContentUrl, WATCH_API_V3 } from '@/lib/nico
 import { startPositionOf } from '@/lib/resume';
 import { type PlayerSettings, playerSettings } from '@/lib/settings';
 import { reportView } from '@/lib/sync/views';
+import { tryPlay } from './dom';
 
 const workerPath = URL.createObjectURL(new Blob([hlsWorkerSource], { type: 'text/javascript' }));
 
@@ -122,7 +123,7 @@ export function createPlayer(
       if (signal.aborted) return;
       log.info(`session recreated at ${position.toFixed(1)}`);
       attach(url, position);
-      if (!paused) await video.play().catch((e) => log.info(`play() rejected: ${e}`));
+      if (!paused) await tryPlay(video);
     } catch (e) {
       log.error(`recover failed: ${e}`);
       hooks.onError('再生できなくなりました');
@@ -165,7 +166,7 @@ export function createPlayer(
     if (signal.aborted) return;
     log.debug('content url acquired');
     attach(url, await startPositionOf(videoId, from, ctx.data.duration));
-    await video.play().catch((e) => log.info(`play() rejected: ${e}`));
+    await tryPlay(video);
   })().catch((e) => {
     log.error(`load failed: ${e}`);
     hooks.onError(isWatchApiV3(e) ? WATCH_API_V3_MESSAGE : `読み込めませんでした（${e.code ?? e.message}）`);

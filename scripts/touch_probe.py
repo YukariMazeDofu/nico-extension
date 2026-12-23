@@ -197,20 +197,23 @@ async def main(a):
             await page.wait_for_timeout(1500)
             return {**await state(), "thumb": await thumb()}
 
-        def result(before, mid, after, pos):
-            return {"live": mid["t"] != before["t"] and abs(mid["t"] - mid["thumb"]) < 3, "near": abs(after["t"] - pos) < 3,
-                    "paused": [before["paused"], mid["paused"], after["paused"]]}
+        async def report(name, before, mid):
+            pos = await thumb()
+            await page.wait_for_timeout(1000)
+            after = await state()
+            await page.wait_for_timeout(1000)
+            print(f"seek drag {name}:", {"live": mid["t"] != before["t"] and abs(mid["t"] - mid["thumb"]) < 3, "near": abs(after["t"] - pos) < 3,
+                                         "paused": [before["paused"], mid["paused"], after["paused"]], "thumbFollows": await thumb() > pos})
 
         before = await state()
-        mid = await touch.drag(at(0.25), at(0.75), by, held)
-        pos = await thumb()
-        await page.wait_for_timeout(1000)
-        print("seek drag touch:", result(before, mid, await state(), pos))
+        await report("touch", before, await touch.drag(at(0.25), at(0.75), by, held))
 
-        # マウス: 再生したまま動かす。続けて、終わりまで動かして戻す
-        await page.wait_for_timeout(1000)
+        # マウス: 再生したまま動かす。続けて、終わりまで動かして戻す。最後に、止めた 0 秒から動かし、0 秒に戻して離してから再生する
         await page.evaluate(f"() => {SHADOW}.querySelector('video').play()")
         for name, path in [("mouse", [0.75, 0.25]), ("end", [0.25, 1.2, 0.5]), ("return", [0, 0.3, -0.2])]:
+            if name == "return":
+                await page.evaluate(f"() => {{ const v = {SHADOW}.querySelector('video'); v.pause(); v.currentTime = 0; }}")
+                await page.wait_for_timeout(1000)
             before = await state()
             await page.mouse.move(at(path[0]), by)
             await page.mouse.down()
@@ -218,11 +221,8 @@ async def main(a):
                 await page.mouse.move(at(f), by, steps=10)
                 mid = await held()
             await page.mouse.up()
-            pos = await thumb()
-            await page.wait_for_timeout(1000)
-            after = await state()
-            await page.wait_for_timeout(1000)
-            print(f"seek drag {name}:", {**result(before, mid, after, pos), "thumbFollows": await thumb() > pos})
+            await page.evaluate(f"() => {SHADOW}.querySelector('video').play()")
+            await report(name, before, mid)
         await page.evaluate(f"() => {SHADOW}.querySelector('video').pause()")
 
         # メニュー: 右クリック（タッチの直後はマウス互換のイベントとして無視するので待つ）

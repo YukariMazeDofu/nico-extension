@@ -1,6 +1,5 @@
 import type { HeatmapSource } from '@/lib/comment/heatmap';
-import { log } from '@/lib/log';
-import { el, textButton } from './dom';
+import { el, textButton, tryPlay } from './dom';
 import { formatTime } from './format';
 import { mountSeekHeatmap } from './heatmap';
 import { svgOf } from './icons';
@@ -74,7 +73,14 @@ export function mountSeekBar(video: HTMLVideoElement, signal: AbortSignal): Seek
     const ended = video.ended;
     video.currentTime = to;
     // 終わりまで動かすと動画は一時停止になる
-    if (ended && drag.playing) video.play().catch((e) => log.info(`play() rejected: ${e}`));
+    if (ended && drag.playing) tryPlay(video);
+  };
+
+  const release = () => {
+    if (!drag) return;
+    drag = undefined;
+    const to = Number(input.value);
+    if (video.currentTime !== to) video.currentTime = to;
   };
 
   video.addEventListener('seeked', followThumb, { signal });
@@ -95,11 +101,6 @@ export function mountSeekBar(video: HTMLVideoElement, signal: AbortSignal): Seek
     renderTime();
     followThumb();
   });
-  const release = () => {
-    if (!drag) return;
-    drag = undefined;
-    video.currentTime = Number(input.value);
-  };
   // ドラッグを始めた位置に戻して離すと `change` は出ない
   input.addEventListener('change', release);
   window.addEventListener('pointerup', release, { signal });

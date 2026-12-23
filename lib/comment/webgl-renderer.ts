@@ -72,7 +72,9 @@ export class WebGlCommentRenderer implements CommentRenderer {
   }
 
   setView(view: RenderView) {
-    this.scale = view.scale * devicePixelRatio;
+    const scale = view.scale * devicePixelRatio;
+    if (scale !== this.scale) this.clear();
+    this.scale = scale;
     this.originX = view.x * devicePixelRatio;
     this.originY = view.y * devicePixelRatio;
     const width = Math.round(view.width * devicePixelRatio);
@@ -85,6 +87,13 @@ export class WebGlCommentRenderer implements CommentRenderer {
   }
 
   show(c: PlacedComment) {
+    const layer = this.layers[c.layer];
+    const shown = layer.get(c);
+    if (shown) {
+      layer.delete(c);
+      layer.set(c, shown);
+      return;
+    }
     const gl = this.gl;
     const r = rasterize(c, this.scale);
     const texture = gl.createTexture();
@@ -94,7 +103,7 @@ export class WebGlCommentRenderer implements CommentRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, r.canvas);
-    this.layers[c.layer].set(c, { texture, pad: r.pad, width: r.canvas.width, height: r.canvas.height });
+    layer.set(c, { texture, pad: r.pad, width: r.canvas.width, height: r.canvas.height });
   }
 
   hide(c: PlacedComment) {

@@ -3,7 +3,7 @@ import type { WatchContext } from '@/lib/nico/session';
 import { bindSetting, layoutSettings } from '@/lib/settings';
 import { mountCommentList } from './comment-list';
 import { mountComments } from './comments';
-import { el, iconButton, setIcon, setSliderLevel, slider } from './dom';
+import { el, iconButton, setIcon, setSliderLevel, slider, tryPlay } from './dom';
 import { mountFit } from './fit';
 import { formatCount, formatTime } from './format';
 import { copyWatchLink, renderHeader, renderPanel } from './info';
@@ -228,7 +228,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   const showSeek = (dt: number, to: number) => showOsd(`${dt > 0 ? '+' : ''}${dt}秒 (${formatTime(to)})`);
 
   const act: PlayerActions = {
-    togglePlay: () => (video.paused ? video.play().catch((e) => log.info(`play() rejected: ${e}`)) : video.pause()),
+    togglePlay: () => (video.paused ? tryPlay(video) : video.pause()),
     seekBy(dt, total = dt) {
       video.currentTime = clampTime(video.currentTime + dt);
       showSeek(total, video.currentTime);

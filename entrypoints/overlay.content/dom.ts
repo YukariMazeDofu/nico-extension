@@ -1,3 +1,4 @@
+import { log } from '@/lib/log';
 import { type IconName, icon } from './icons';
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
@@ -37,6 +38,9 @@ export function setSliderLevel(input: HTMLInputElement, value: number) {
 }
 
 /** 新しいタブで開くリンク */
+/** 再生を始める。ブラウザが拒んだら記録だけ残す */
+export const tryPlay = (video: HTMLVideoElement) => video.play().catch((e) => log.info(`play() rejected: ${e}`));
+
 export function link(href: string, text: string, className = ''): HTMLAnchorElement {
   const a = el('a', className, text);
   a.href = href;

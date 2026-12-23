@@ -163,7 +163,7 @@ watch ページの `server-response` が [v3](../niconico/watch-page.md#v3-の�
 - ドラッグ中は、つまみと時刻の表示をつまみの位置に合わせ、再生中の動画の位置では動かさない。
 - 再生・一時停止の状態は変えない。
 
-- **確かめ方**: `touch_probe.py` の `seek drag:`（シークバーを指とマウスで 25% から 75% まで動かす）で、離す前に `t` が動く（`live: True`）、離したあとの `t` がつまみの位置と 1 秒以内、`paused` が前と同じ。読み込んでいない位置へのドラッグの追従は実機の Chrome と Android で見る。
+- **確かめ方**: `touch_probe.py` の `seek drag touch:`・`mouse:`・`end:`（終わりまで動かして戻す）・`return:`（止めた 0 秒から動かし、0 秒に戻して離してから再生する）で、離す前に動画がつまみの位置へ移る（`live: True`。`return:` は離す前に 0 秒へ戻すので `False`）、離して 1 秒後の動画がつまみの位置と 3 秒以内（`near: True`）、`paused` が前・途中・後で同じ（`return:` は後だけ `False`）、再生中なら離したあとつまみが進む（`thumbFollows: True`）。読み込んでいない位置へのドラッグの追従は実機の Chrome と Android で見る。
 
 ### 前回の再生位置
 
