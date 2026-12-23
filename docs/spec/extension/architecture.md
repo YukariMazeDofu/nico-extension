@@ -9,12 +9,12 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | `permissions` | `storage`・`declarativeNetRequest` |
 | `host_permissions` | `https://www.nicovideo.jp/*`・`https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*` |
 | `declarative_net_request` | `public/rules.json`（静的な規則 3 つ） |
-| `minimum_chrome_version` | 123 |
+| `minimum_chrome_version` | 126 |
 | content script | `entrypoints/overlay.content/`、`matches: https://www.nicovideo.jp/*`、`cssInjectionMode: 'ui'` |
 | content script | `entrypoints/webui.content.ts`、`matches: https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*`、`runAt: 'document_start'` |
 | service worker | `entrypoints/background.ts` |
 
-- CSS は `light-dark()` とネイティブの nesting をそのまま出力する（`vite.build.cssTarget: 'chrome123'`）。変換先を指定しないと、lightningcss が `light-dark()` を空白 1 文字を値にする変数（space toggle）に変換し、Dark Reader が有効な Chrome でオーバーレイの背景色と文字色が消える。
+- CSS は `light-dark()` とネイティブの nesting をそのまま出力する（`vite.build.cssTarget: 'chrome126'`）。変換先を指定しないと、lightningcss が `light-dark()` を空白 1 文字を値にする変数（space toggle）に変換し、Dark Reader が有効な Chrome でオーバーレイの背景色と文字色が消える。
 - ニコニコ動画への通信はすべて content script の `fetch` と hls.js の XHR で、`www.nicovideo.jp` のオリジンから行う。Cookie と CORS の条件は公式プレイヤーと同じ。
 - 同期サーバーへの通信は service worker の `fetch` で、拡張のオリジンから行う。`www.nicovideo.jp` のオリジンからの tailnet のアドレスへの `fetch` は、Local Network Access の許可がないと応答を返さない。service worker の `fetch` は許可なしで通る（2026-12-03、Windows の Chrome で確認）。
     - content script が `browser.runtime.sendMessage` で `{method, path, body}` を送り、service worker が `local:syncServer` の URL に `path` を付けて送り、`{status, body}` か `{error}` を返す。`path` は `/api/` で始まるものだけを受け付ける。
@@ -74,7 +74,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 ## データの流れ
 
 1. `index.ts` がリンクのクリック（または直接開いたパス）から動画 ID と URL の `from` を得て、`createShadowRootUi` でオーバーレイを作る。オーバーレイごとに `AbortController` を 1 つ作る。
-1. `controls.ts` の `mountPlayerUi` が各モジュールを組み立て、`player.ts` が `WatchContext.load(videoId)`（watch ページと lazy の取得）を始める。この `Promise<WatchContext>` を各モジュールが受け取る。
+1. `controls.ts` の `mountPlayerUi` が各モジュールを組み立て、`player.ts` が `WatchContext.load(videoId)`（watch ページの取得）を始める。この `Promise<WatchContext>` を各モジュールが受け取る。lazy の応答（投稿者・シリーズ）は `WatchData.ownerAndSeries` の `Promise` で持ち、「動画の詳細」といいね！の欄だけが待つ。
 1. `player.ts`: 視聴イベントの `start` → `access-rights/hls` → hls.js で再生。開始の位置は URL の `from`・`local:resumeStart`・前回の再生位置の記録から決める。
 1. `comments.ts`: コメントの表示と共有 NG レベルの設定を読んだあと、`/v1/threads` を取得する。取得したスレッドを次に渡す。
     - 共有 NG レベルで絞ったスレッド → コメント一覧（`comment-list.ts`）、`toSpec` → `layoutComments` → `CommentTimeline` → WebGL の描画器。
