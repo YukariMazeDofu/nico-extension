@@ -1,4 +1,4 @@
-import type { VideoInfo, VideoSummary, WatchData } from '@/lib/nico/watch';
+import type { OwnerAndSeries, VideoSummary, WatchData } from '@/lib/nico/watch';
 import { ORIGIN, watchUrl } from '@/lib/nico/urls';
 import { el, link, textButton } from './dom';
 import { formatCount, formatDateTime } from './format';
@@ -109,37 +109,47 @@ export function renderHeader(root: HTMLElement, w: WatchData, notify: (msg: stri
   root.replaceChildren(title, meta, mountTags(info.tags, signal));
 }
 
-/** 右側: 投稿者・ジャンル・シリーズ・説明文。説明文の再生位置を押すと `seekTo` を呼ぶ。 */
-export function renderPanel(root: HTMLElement, info: VideoInfo, seekTo: (seconds: number) => void) {
-  const children: Node[] = [];
-  if (info.owner) {
-    const owner = link(info.owner.url, '', 'owner');
-    const avatar = el('img', 'owner-icon');
-    avatar.src = info.owner.iconUrl;
-    avatar.alt = '';
-    const name = el('span', 'owner-name', info.owner.name);
-    name.append(el('small', '', info.owner.kind === 'channel' ? 'チャンネル' : '投稿者'));
-    owner.append(avatar, name);
-    children.push(owner);
-  }
+function ownerLink(o: NonNullable<OwnerAndSeries['owner']>) {
+  const owner = link(o.url, '', 'owner');
+  const avatar = el('img', 'owner-icon');
+  avatar.src = o.iconUrl;
+  avatar.alt = '';
+  const name = el('span', 'owner-name', o.name);
+  name.append(el('small', '', o.kind === 'channel' ? 'チャンネル' : '投稿者'));
+  owner.append(avatar, name);
+  return owner;
+}
+
+function seriesFact(s: NonNullable<OwnerAndSeries['series']>) {
+  const series = el('dd');
+  series.append(link(s.url, s.title));
+  const nav = el('div', 'series-nav');
+  if (s.prev) nav.append(watchLink(s.prev, '前'));
+  if (s.next) nav.append(watchLink(s.next, '次'));
+  if (nav.childElementCount) series.append(nav);
+  return [el('dt', '', 'シリーズ'), series];
+}
+
+/**
+ * 右側: 投稿者・ジャンル・シリーズ・説明文。説明文の再生位置を押すと `seekTo` を呼ぶ。
+ * 投稿者とシリーズは `ownerAndSeries` が届いたら出す。それまで投稿者の欄は高さだけを空ける。
+ */
+export function renderPanel(root: HTMLElement, { info, ownerAndSeries }: WatchData, seekTo: (seconds: number) => void) {
+  const ownerSlot = el('div', 'owner');
   const facts = el('dl', 'facts');
   if (info.genre) facts.append(el('dt', '', 'ジャンル'), el('dd', '', info.genre));
-  if (info.series) {
-    const series = el('dd');
-    series.append(link(info.series.url, info.series.title));
-    const nav = el('div', 'series-nav');
-    if (info.series.prev) nav.append(watchLink(info.series.prev, '前'));
-    if (info.series.next) nav.append(watchLink(info.series.next, '次'));
-    if (nav.childElementCount) series.append(nav);
-    facts.append(el('dt', '', 'シリーズ'), series);
-  }
-  if (facts.childElementCount) children.push(facts);
+  facts.hidden = !facts.childElementCount;
   const description = el('div', 'description');
   description.append(sanitizeDescription(info.description));
   description.addEventListener('click', (e) => {
     const b = (e.target as Element).closest<HTMLElement>('.seek-time');
     if (b) seekTo(Number(b.dataset.seconds));
   });
-  children.push(description);
-  root.replaceChildren(...children);
+  root.replaceChildren(ownerSlot, facts, description);
+  ownerAndSeries.then(({ owner, series }) => {
+    if (owner) ownerSlot.replaceWith(ownerLink(owner));
+    else ownerSlot.remove();
+    if (series) facts.append(...seriesFact(series));
+    facts.hidden = !facts.childElementCount;
+  });
 }

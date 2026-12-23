@@ -1,6 +1,6 @@
 import { defineConfig } from 'wxt';
 
-const MINIMUM_CHROME_VERSION = 123;
+const MINIMUM_CHROME_VERSION = 126;
 
 export default defineConfig({
   targetBrowsers: ['chrome'],

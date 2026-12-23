@@ -162,7 +162,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   player.context.then(
     (ctx) => {
       renderHeader(headerBody, ctx.data, showOsd, signal);
-      renderPanel(details, ctx.data.info, (t) => (video.currentTime = t));
+      renderPanel(details, ctx.data, (t) => (video.currentTime = t));
     },
     () => (headerBody.textContent = ''),
   );

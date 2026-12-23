@@ -917,6 +917,7 @@ option {
     display: flex;
     gap: 10px;
     align-items: center;
+    min-height: 40px;
     color: var(--fg);
     font-weight: 700;
 

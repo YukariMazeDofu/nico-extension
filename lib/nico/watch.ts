@@ -29,6 +29,10 @@ export interface VideoInfo {
   count: { view: number; comment: number; mylist: number; like: number };
   tags: { name: string; isLocked: boolean }[];
   genre?: string;
+}
+
+/** lazy の応答から得る値。どちらもないことがある */
+export interface OwnerAndSeries {
   owner?: { kind: 'user' | 'channel'; name: string; iconUrl: string; url: string };
   series?: { title: string; url: string; prev?: VideoSummary; next?: VideoSummary };
 }
@@ -60,6 +64,8 @@ export interface WatchData {
   /** サムネイル。`video.thumbnail` の `middle`、`null` なら `normal`、どちらもなければ `null` */
   thumbnailUrl: string | null;
   info: VideoInfo;
+  /** 失敗したら空のオブジェクトで解決する */
+  ownerAndSeries: Promise<OwnerAndSeries>;
   watchTrackId: string;
   nicosid: string;
   viewer?: { id: number; isPremium: boolean };
@@ -152,7 +158,7 @@ function videoInfoOf(r: WatchResponse): VideoInfo {
   };
 }
 
-function watchDataOf(videoId: string, r: WatchResponse): WatchData {
+function watchDataOf(videoId: string, r: WatchResponse): Omit<WatchData, 'ownerAndSeries'> {
   return {
     videoId,
     title: r.video.title,
@@ -179,7 +185,7 @@ function watchDataOf(videoId: string, r: WatchResponse): WatchData {
   };
 }
 
-function ownerAndSeriesOf(l: LazyResponse): Pick<VideoInfo, 'owner' | 'series'> {
+function ownerAndSeriesOf(l: LazyResponse): OwnerAndSeries {
   const summary = (v?: VideoSummary | null): VideoSummary | undefined => (v ? { id: v.id, title: v.title } : undefined);
   const o = l.owner?.visibility === 'visible' ? l.owner : undefined;
   return {
@@ -208,7 +214,10 @@ async function postWatchCommon(videoId: string, actionTrackId: string): Promise<
 }
 
 /** lazy を呼ぶ。`lazy.authKey` が期限切れなら common で取り直して 1 回だけ再送する。失敗したら投稿者・シリーズなしにする。 */
-async function fetchOwnerAndSeries(w: WatchData, authKey: string | null | undefined): Promise<Pick<VideoInfo, 'owner' | 'series'>> {
+async function fetchOwnerAndSeries(
+  w: Pick<WatchData, 'videoId' | 'watchTrackId'>,
+  authKey: string | null | undefined,
+): Promise<OwnerAndSeries> {
   const send = async (keyToken: string | null | undefined) => {
     if (!keyToken) throw new NicoApiError('no lazy.authKey', 0);
     const actionTrackId = w.watchTrackId;
@@ -241,13 +250,13 @@ export async function fetchWatchData(videoId: string): Promise<WatchData> {
   if (!res.ok || !d) throw new NicoApiError('watch data unavailable', res.status, json.meta?.code);
   assertWatchResponse(d, res.status, 'server-response: data.response.$watchV4.data');
   const w = watchDataOf(videoId, d);
-  return { ...w, info: { ...w.info, ...(await fetchOwnerAndSeries(w, d.lazy?.authKey)) } };
+  return { ...w, ownerAndSeries: fetchOwnerAndSeries(w, d.lazy?.authKey) };
 }
 
-/** common で watch データを取り直す。`watchTrackId` と `info` は前の値を保つ。 */
+/** common で watch データを取り直す。`watchTrackId`・`info`・`ownerAndSeries` は前の値を保つ。 */
 export async function fetchWatchCommon(w: WatchData): Promise<WatchData> {
   const r = await postWatchCommon(w.videoId, w.watchTrackId);
-  return { ...watchDataOf(w.videoId, r), watchTrackId: w.watchTrackId, info: w.info };
+  return { ...watchDataOf(w.videoId, r), watchTrackId: w.watchTrackId, info: w.info, ownerAndSeries: w.ownerAndSeries };
 }
 
 export async function fetchHlsContentUrl(w: WatchData): Promise<string> {

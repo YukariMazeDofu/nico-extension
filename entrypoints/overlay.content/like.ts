@@ -2,6 +2,7 @@ import { log } from '@/lib/log';
 import { errorLog, withReason } from '@/lib/nico/api';
 import { cancelLike, fetchThanksMessage, like, likeBlocked } from '@/lib/nico/like';
 import type { WatchContext } from '@/lib/nico/session';
+import type { WatchData } from '@/lib/nico/watch';
 import { el, textButton } from './dom';
 import { formatCount } from './format';
 import { icon } from './icons';
@@ -46,19 +47,20 @@ export function mountLikeBox(context: Promise<WatchContext>, hooks: LikeBoxHooks
   };
   const showThanks = (thanks: string | undefined) => setMessage(thanks ?? TEXT.none, !thanks);
 
-  const loadThanks = (id: string) => {
+  /** お礼メッセージがあるのはユーザーの動画だけ */
+  const loadThanks = async (w: WatchData) => {
     setMessage(TEXT.loading);
     const seq = messageSeq;
-    fetchThanksMessage(id).then(
-      (thanks) => {
-        log.debug(`like: thanks message ${thanks ? 'loaded' : 'empty'}`);
-        if (seq === messageSeq) showThanks(thanks);
-      },
-      (e) => {
-        log.warn(`like: thanks message failed: ${errorLog(e)}`);
-        if (seq === messageSeq) setMessage(TEXT.failed);
-      },
-    );
+    try {
+      const { owner } = await w.ownerAndSeries;
+      if (seq !== messageSeq) return;
+      const thanks = owner?.kind === 'user' ? await fetchThanksMessage(w.videoId) : undefined;
+      log.debug(`like: thanks message ${thanks ? 'loaded' : 'empty'}`);
+      if (seq === messageSeq) showThanks(thanks);
+    } catch (e) {
+      log.warn(`like: thanks message failed: ${errorLog(e)}`);
+      if (seq === messageSeq) setMessage(TEXT.failed);
+    }
   };
 
   render();
@@ -71,8 +73,7 @@ export function mountLikeBox(context: Promise<WatchContext>, hooks: LikeBoxHooks
       render();
       if (blocked) setMessage(TEXT.notLoggedIn);
       else if (!liked) setMessage(TEXT.notLiked);
-      else if (w.info.owner?.kind === 'user') loadThanks(w.videoId);
-      else setMessage(TEXT.none);
+      else loadThanks(w);
     },
     () => {},
   );
