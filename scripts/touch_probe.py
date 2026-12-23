@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 """拡張を読み込んだ headless Chromium（未ログイン、Android の UA・412×915 のモバイルの画面・タッチ有効）で、タッチの操作とメニューを確かめる。
-viewport の幅、バーの項目と大きさ・5 秒戻る・進むのボタン、タップ・ダブルタップ・長押し・横に動かすシーク、メニュー（右クリック・長押し・⋮ のボタン、項目、Esc と外の押下）を見る。
+viewport の幅、バーの項目と大きさ・5 秒戻る・進むのボタン、画面を横にして戻したときの再生、タップ・ダブルタップ・長押し・横に動かすシーク、メニュー（右クリック・長押し・⋮ のボタン、項目、Esc と外の押下）を見る。
 タッチは CDP の `Input.dispatchTouchEvent` で送る。
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/touch_probe.py .output/chrome-mv3 <video_id>"""
 import argparse
@@ -104,6 +104,20 @@ async def main(a):
         await page.wait_for_timeout(300)
         s2 = await state()
         print("bar seek: ", {"paused": s0["paused"], "forward": round(s1["t"] - s0["t"], 1), "back": round(s2["t"] - s1["t"], 1)})
+
+        # 再生したまま画面を横にして戻す
+        portrait = lambda: page.evaluate(f"() => {SHADOW}.querySelector('.window').classList.contains('portrait')")
+        await touch.tap(*await center(".bar .play"))
+        await page.wait_for_timeout(500)
+        times, shapes = [(await state())["t"]], [await portrait()]
+        for w, h in [(915, 412), (412, 915)]:
+            await page.set_viewport_size({"width": w, "height": h})
+            await page.wait_for_timeout(1500)
+            times.append((await state())["t"])
+            shapes.append(await portrait())
+        print("rotate:   ", {"portrait": shapes, "advances": times[0] < times[1] < times[2], "paused": (await state())["paused"]})
+        await touch.tap(*await center(".bar .play"))
+        await page.wait_for_timeout(500)
 
         stage = await rect(".stage")
         cy = stage["y"] + stage["h"] / 2

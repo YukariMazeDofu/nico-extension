@@ -158,7 +158,7 @@ svg {
   min-width: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
+  align-items: baseline;
   gap: 2px 14px;
 }
 
@@ -202,8 +202,14 @@ svg {
 .tags {
   display: flex;
   gap: 6px;
-  overflow: hidden;
-  mask-image: linear-gradient(to right, #000 85%, transparent);
+  min-width: 0;
+  white-space: nowrap;
+
+  &.expanded {
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .tag {
@@ -211,6 +217,7 @@ svg {
   display: inline-flex;
   gap: 3px;
   align-items: center;
+  max-width: 100%;
   padding: 1px 8px;
   border-radius: 999px;
   background: var(--fill);
@@ -226,9 +233,18 @@ svg {
   & svg {
     width: 13px;
     height: 13px;
+    flex: none;
     color: var(--lock);
     stroke-width: 2.2;
   }
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.tag-more {
+  color: var(--fg-2);
 }
 
 .actions {
@@ -279,6 +295,74 @@ svg {
   & svg {
     width: 22px;
     height: 22px;
+  }
+}
+
+/* 縦長の画面の上段。タイトルとボタン、投稿日時と各カウントとテーマ、タグの順に折り返す */
+.window.portrait {
+  --action-size: 32px;
+  --tag-height: auto;
+
+  @media (pointer: coarse) {
+    --action-size: 44px;
+    --tag-height: 32px;
+  }
+
+  & .info {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  & :is(.info-body, .actions) {
+    display: contents;
+  }
+
+  & .title {
+    flex: 1 0 calc(100% - 2 * (var(--action-size) + 8px));
+    width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  & :is(.official, .close) {
+    order: 1;
+    flex: none;
+    justify-content: center;
+    width: var(--action-size);
+    height: var(--action-size);
+    padding: 0;
+  }
+
+  & .official {
+    margin-left: auto;
+
+    & span {
+      display: none;
+    }
+  }
+
+  & .meta {
+    order: 2;
+    flex: 1 0 auto;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  & .theme {
+    order: 2;
+    margin-left: auto;
+  }
+
+  & .tags {
+    order: 3;
+    flex: 0 0 100%;
+  }
+
+  & .tag {
+    min-height: var(--tag-height);
   }
 }
 
@@ -744,7 +828,7 @@ option {
   font-variant-numeric: tabular-nums;
 }
 
-/* 画面の幅が 900px 以下では、`.expanded` でないとき 1 行に省略する */
+/* パネルが動画の下にあるとき（`.narrow`）は、`.expanded` でないとき 1 行に省略する */
 .like-message {
   width: 100%;
   height: 3lh;

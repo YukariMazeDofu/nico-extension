@@ -14,13 +14,17 @@ export interface FitTargets {
 
 /**
  * 動画の枠を動画の縦横比（読み込み前は 16:9）に合わせる。横に余った幅はパネル（320〜480px）に回し、それでも余る分は左右の余白にする。
- * 画面の幅が 900px 以下ではパネルを動画の下（画面の高さの 30% 以上）に置く。全画面のあいだは何もしない。
+ * 画面の幅が 900px 以下か縦長の画面では、`.narrow` を付けてパネルを動画の下（画面の高さの 30% 以上）に置く。縦長の画面では `.portrait` も付ける。全画面のあいだは何もしない。
  * 大きさが変わるたびに合わせ直し、合わせ直す関数を返す。
  */
 export function mountFit(t: FitTargets, isPinned: () => boolean, signal: AbortSignal): () => void {
   const { layout, header, player, controls, video } = t;
   const fit = () => {
     if (document.fullscreenElement) return;
+    const portrait = window.innerHeight > window.innerWidth;
+    const narrow = portrait || window.innerWidth <= NARROW_MAX;
+    layout.classList.toggle('portrait', portrait);
+    layout.classList.toggle('narrow', narrow);
     const cs = getComputedStyle(layout);
     const colGap = parseFloat(cs.columnGap) || 0;
     const rowGap = parseFloat(cs.rowGap) || 0;
@@ -28,8 +32,6 @@ export function mountFit(t: FitTargets, isPinned: () => boolean, signal: AbortSi
     const height = layout.clientHeight - header.offsetHeight - rowGap;
     const controlsHeight = isPinned() ? controls.offsetHeight : 0;
     const aspect = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
-    const narrow = window.innerWidth <= NARROW_MAX;
-    layout.classList.toggle('narrow', narrow);
     let videoWidth: number;
     if (narrow) {
       const available = height - window.innerHeight * NARROW_PANEL_VH - rowGap - controlsHeight;

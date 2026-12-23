@@ -63,8 +63,9 @@ export default defineContentScript({
           button.setAttribute('aria-label', '閉じる');
           button.addEventListener('click', () => close?.());
           const official = el('button', 'official');
-          official.append(icon('external'), '公式で開く');
-          official.title = '公式プレイヤーで開く';
+          official.type = 'button';
+          official.append(icon('external'), el('span', '', '公式で開く'));
+          official.title = '公式で開く';
           official.addEventListener('click', () => {
             if (direct) location.replace(officialWatchUrl(videoId));
             else location.assign(officialWatchUrl(videoId));

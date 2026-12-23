@@ -109,7 +109,7 @@ export function mountLikeBox(context: Promise<WatchContext>, hooks: LikeBoxHooks
       render();
     }
   });
-  // 画面の幅が 900px 以下のとき、1 行に省略する表示と 3 行の表示を切り替える
+  // パネルが動画の下にあるとき、1 行に省略する表示と 3 行の表示を切り替える
   message.addEventListener('click', () => root.closest('.window.narrow') && message.classList.toggle('expanded'));
 
   return root;

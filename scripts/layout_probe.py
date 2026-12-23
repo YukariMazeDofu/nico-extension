@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 """拡張を読み込んだ headless Chromium で、オーバーレイの配置とテーマを確かめる。
-画面の大きさごとに、動画の枠が動画の縦横比に合うこと（黒い帯がないこと）、パネルの幅、ページ全体がはみ出さないことを測る。
+画面の大きさごとに、動画の枠が動画の縦横比に合うこと（黒い帯がないこと）、パネルの幅、ページ全体がはみ出さないこと、上から並ぶ順、タグの開閉を測る。
 テーマはライト・ダーク・OS の設定に合わせるを切り替え、背景色と、開き直したときに設定が残ることを確かめる。
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/layout_probe.py .output/chrome-mv3 <video_id> [--shots dir]"""
 import argparse
@@ -12,7 +12,8 @@ import os
 
 from probe_common import SHADOW, launch
 
-SIZES = [(1280, 720), (1920, 1080), (2560, 1440), (3440, 1440), (1280, 1024), (860, 900)]
+SIZES = [(1280, 720), (1920, 1080), (2560, 1440), (3440, 1440), (1280, 1024), (800, 600),
+         (412, 915), (860, 900), (1080, 1920)]
 MEASURE = f"""() => {{
   const r = {SHADOW}; const q = (s) => r.querySelector(s).getBoundingClientRect();
   const v = r.querySelector('video'); const stage = q('.stage'), win = q('.window'), panel = q('.panel'), player = q('.player');
@@ -22,7 +23,18 @@ MEASURE = f"""() => {{
     barsX: Math.round((stage.width - shown) / 2), barsY: Math.round((stage.height - shown / aspect) / 2),
     panel: Math.round(panel.width), marginX: Math.round(player.left - win.left),
     overflow: Math.round(Math.max(player.bottom, panel.bottom) - win.bottom),
-    narrow: r.querySelector('.window').classList.contains('narrow')}}; }}"""
+    overflowX: Math.round(Math.max(...[...r.querySelectorAll('.info *, .player, .panel')].map((e) => e.getBoundingClientRect().right)) - win.right),
+    narrow: r.querySelector('.window').classList.contains('narrow'), portrait: r.querySelector('.window').classList.contains('portrait'),
+    order: ['title', 'meta', 'tags', 'player', 'panel'].sort((a, b) => q('.' + a).top - q('.' + b).top).join(', '),
+    tagsWidth: Math.round(q('.tags').width)}}; }}"""
+TAGS = f"""() => {{ const r = {SHADOW}; const root = r.querySelector('.tags').getBoundingClientRect();
+  const all = [...r.querySelectorAll('.tags a')]; const more = r.querySelector('.tag-more');
+  const shown = [...all, more].filter((e) => !e.hidden);
+  const boxes = shown.map((e) => e.getBoundingClientRect());
+  return {{total: all.length, hidden: all.filter((e) => e.hidden).length, more: more.hidden ? null : more.textContent,
+    expanded: more.ariaExpanded, rows: new Set(boxes.map((b) => Math.round(b.top))).size,
+    clipped: shown.filter((e, i) => boxes[i].right > root.right + 0.5 || e.scrollWidth > e.clientWidth).length,
+    overflow: Math.round(r.querySelector('.panel').getBoundingClientRect().bottom - r.querySelector('.window').getBoundingClientRect().bottom)}}; }}"""
 THEME = f"""() => {{ const b = {SHADOW}.querySelector('.backdrop');
   return {{attr: b.dataset.theme ?? null, bg: getComputedStyle(b).backgroundColor,
     pressed: [...b.querySelectorAll('.theme button')].find(x => x.getAttribute('aria-pressed') === 'true')?.title}}; }}"""
@@ -50,6 +62,17 @@ async def main(a):
             await page.wait_for_timeout(500)
             print(f"{w}x{h}".ljust(10), await page.evaluate(MEASURE))
             await shot(f"size-{w}x{h}")
+            folded = await page.evaluate(TAGS)
+            print("  tags:   ", folded)
+            if folded["more"]:
+                more = page.locator("nico-ext-overlay").locator(".tag-more")
+                await more.click()
+                await page.wait_for_timeout(300)
+                print("  tags open:", await page.evaluate(TAGS))
+                await shot(f"size-{w}x{h}-tags")
+                await more.click()
+                await page.wait_for_timeout(300)
+                print("  tags closed again:", await page.evaluate(TAGS) == folded)
         await page.set_viewport_size({"width": 1280, "height": 720})
         await page.keyboard.press("h")
         await page.wait_for_timeout(500)

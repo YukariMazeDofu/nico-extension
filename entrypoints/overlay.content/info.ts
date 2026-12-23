@@ -1,8 +1,9 @@
 import type { VideoInfo, VideoSummary, WatchData } from '@/lib/nico/watch';
-import { ORIGIN, tagUrl, watchUrl } from '@/lib/nico/urls';
+import { ORIGIN, watchUrl } from '@/lib/nico/urls';
 import { el, link } from './dom';
 import { formatCount, formatDateTime } from './format';
 import { type IconName, icon } from './icons';
+import { mountTags } from './tags';
 
 const ALLOWED_TAGS = new Set(['A', 'B', 'BR', 'DIV', 'EM', 'FONT', 'I', 'P', 'S', 'SPAN', 'STRONG', 'U']);
 const COLOR = /^(#[0-9a-f]{3,8}|[a-z]+)$/i;
@@ -94,7 +95,7 @@ export function copyWatchLink(w: WatchData, notify: (msg: string) => void) {
 }
 
 /** 上段: タイトル・投稿日時と各カウント（いいね！を除く）・タグ。タイトルを押すと Markdown のリンクをコピーし、結果を `notify` に渡す。 */
-export function renderHeader(root: HTMLElement, w: WatchData, notify: (msg: string) => void) {
+export function renderHeader(root: HTMLElement, w: WatchData, notify: (msg: string) => void, signal: AbortSignal) {
   const { info } = w;
   const meta = el('div', 'meta');
   meta.append(
@@ -103,19 +104,10 @@ export function renderHeader(root: HTMLElement, w: WatchData, notify: (msg: stri
     stat('comment', 'コメント', info.count.comment),
     stat('mylist', 'マイリスト', info.count.mylist),
   );
-  const tags = el('div', 'tags');
-  for (const t of info.tags) {
-    const a = link(tagUrl(t.name), t.name, t.isLocked ? 'tag locked' : 'tag');
-    if (t.isLocked) {
-      a.title = 'ロックされたタグ';
-      a.prepend(icon('lock'));
-    }
-    tags.append(a);
-  }
   const title = el('h1', 'title', w.title);
   title.title = `${w.title}\nクリックで Markdown のリンクをコピー`;
   title.addEventListener('click', () => copyWatchLink(w, notify));
-  root.replaceChildren(title, meta, tags);
+  root.replaceChildren(title, meta, mountTags(info.tags, signal));
 }
 
 /** 右側: 投稿者・ジャンル・シリーズ・説明文。説明文の再生位置を押すと `seekTo` を呼ぶ。 */
