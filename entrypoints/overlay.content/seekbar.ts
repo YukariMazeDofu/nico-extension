@@ -1,6 +1,8 @@
-import { el } from './dom';
+import type { HeatmapSource } from '@/lib/comment/heatmap';
+import { el, textButton } from './dom';
 import { formatTime } from './format';
-import { type HeatmapSource, mountSeekHeatmap } from './heatmap';
+import { mountSeekHeatmap } from './heatmap';
+import { svgOf } from './icons';
 
 export interface SeekBar {
   readonly element: HTMLElement;
@@ -11,18 +13,11 @@ export interface SeekBar {
   setResume(sec: number | null): void;
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
 /** 前回の再生位置の印。白い縦棒と、その下に接する ▲ */
 function resumeMarker(): HTMLButtonElement {
-  const button = el('button', 'seek-resume');
-  button.type = 'button';
+  const button = textButton('seek-resume');
   button.tabIndex = -1;
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 10 25');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML = '<path d="M1 24h8l-4-6z"/><path d="M4 0h2v18H4z"/>';
-  button.append(svg);
+  button.append(svgOf('0 0 10 25', '<path d="M1 24h8l-4-6z"/><path d="M4 0h2v18H4z"/>'));
   return button;
 }
 

@@ -8,8 +8,9 @@ export function formatTime(seconds: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
+const DATE_TIME = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+
 /** ISO 8601 の日時を `YYYY/MM/DD hh:mm` にする。 */
-export const formatDateTime = (iso: string) =>
-  new Date(iso).toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+export const formatDateTime = (iso: string) => DATE_TIME.format(new Date(iso));
 
 export const formatCount = (n: number) => n.toLocaleString('ja-JP');

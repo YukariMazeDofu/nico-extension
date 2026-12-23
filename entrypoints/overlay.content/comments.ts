@@ -1,3 +1,4 @@
+import type { HeatmapSource } from '@/lib/comment/heatmap';
 import { isNgScoreHidden } from '@/lib/comment/ng';
 import { layoutComments, type MeasureText, STAGE_HEIGHT, STAGE_WIDTH } from '@/lib/comment/layout';
 import { type CommentSpec, toSpec } from '@/lib/comment/spec';
@@ -13,8 +14,8 @@ export interface CommentHooks {
   onVisibilityChange(): void;
   /** 表示するコメントが決まった（取り直したときと共有 NG レベルを変えたときも呼ぶ）。`ngHidden` は共有 NG レベルで隠した件数 */
   onLoaded(threads: NvThread[], ngHidden: number): void;
-  /** コメントを取得した（取り直したときも呼ぶ）。`heatmap` は盛り上がりの値、`threads` は共有 NG レベルで隠す前のもの */
-  onHeatmap(heatmap: number[] | null, threads: NvThread[]): void;
+  /** コメントを取得した（取り直したときも呼ぶ）。`source` は共有 NG レベルで隠す前のコメントから作る */
+  onHeatmap(source: HeatmapSource | null): void;
 }
 
 export interface CommentView {
@@ -150,7 +151,12 @@ export function mountComments(
     const fetched = await fetchCommentThreads(ctx);
     if (signal.aborted) return;
     threads = fetched.threads;
-    hooks.onHeatmap(fetched.heatmap, fetched.threads);
+    hooks.onHeatmap(
+      fetched.heatmap && {
+        heatmap: fetched.heatmap,
+        vposMs: threads.filter((t) => t.fork !== 'owner').flatMap((t) => t.comments.map((c) => c.vposMs)),
+      },
+    );
     ngDisabled = ctx.data.ngScoreDisabled;
     apply();
   };

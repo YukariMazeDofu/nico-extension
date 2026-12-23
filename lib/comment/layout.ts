@@ -26,7 +26,7 @@ const NAKA_LEAD_MS = 1000;
 const NAKA_MARGIN_MS = 1000;
 const PRUNE_MARGIN_MS = 5000;
 
-export const FONTS: Record<CommentFont, { family: string; weight: number }> = {
+const FONTS: Record<CommentFont, { family: string; weight: number }> = {
   defont: { family: 'Arial, "ＭＳ Ｐゴシック", "MS PGothic", MSPGothic, "Hiragino Sans", sans-serif', weight: 600 },
   gothic: { family: '"游ゴシック体", "游ゴシック", "Yu Gothic", YuGothic, SimSun, Arial, sans-serif', weight: 400 },
   mincho: { family: '"游明朝体", "游明朝", "Yu Mincho", YuMincho, SimSun, Arial, serif', weight: 400 },

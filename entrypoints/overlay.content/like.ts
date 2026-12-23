@@ -1,8 +1,8 @@
 import { log } from '@/lib/log';
-import { NicoApiError } from '@/lib/nico/api';
+import { errorLog, withReason } from '@/lib/nico/api';
 import { cancelLike, fetchThanksMessage, like, likeBlocked } from '@/lib/nico/like';
 import type { WatchContext } from '@/lib/nico/session';
-import { el } from './dom';
+import { el, textButton } from './dom';
 import { formatCount } from './format';
 import { icon } from './icons';
 
@@ -18,18 +18,10 @@ export interface LikeBoxHooks {
   notify(msg: string): void;
 }
 
-function errorText(e: unknown, liking: boolean): string {
-  const text = liking ? '「いいね！」に失敗しました' : '「いいね！」の取り消しに失敗しました';
-  return e instanceof NicoApiError ? `${text} (${e.code ?? e.status})` : text;
-}
-
-const errorLog = (e: unknown) => (e instanceof NicoApiError ? `${e.status} ${e.code}` : String(e));
-
 /** 右パネルのいいね！の欄。1 行目にボタンと数、その下にお礼メッセージを出す。 */
 export function mountLikeBox(context: Promise<WatchContext>, hooks: LikeBoxHooks): HTMLElement {
   const root = el('div', 'like');
-  const button = el('button', 'like-button');
-  button.type = 'button';
+  const button = textButton('like-button');
   const message = el('div', 'like-message');
   root.append(button, message);
 
@@ -103,7 +95,7 @@ export function mountLikeBox(context: Promise<WatchContext>, hooks: LikeBoxHooks
       log.info(`like: ${liking ? 'liked' : 'cancelled'}`);
     } catch (e) {
       log.warn(`like: ${liking ? 'like' : 'cancel'} failed: ${errorLog(e)}`);
-      hooks.notify(errorText(e, liking));
+      hooks.notify(withReason(liking ? '「いいね！」に失敗しました' : '「いいね！」の取り消しに失敗しました', e));
     } finally {
       busy = false;
       render();

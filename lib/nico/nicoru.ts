@@ -1,4 +1,4 @@
-import { FRONTEND_HEADERS, nicoFetch } from './api';
+import { nvapiFetch } from './api';
 import { type CommentFork, type NvComment, sendToThread } from './comment';
 import { withCommentKey } from './keys';
 import { NVAPI } from './urls';
@@ -27,9 +27,8 @@ export function nicoru(w: WatchData, threadId: string, fork: CommentFork, c: Pic
 }
 
 export async function cancelNicoru(nicoruId: string): Promise<void> {
-  await nicoFetch('nicoru cancel', `${NVAPI}/v1/users/me/nicoru/send/${encodeURIComponent(nicoruId)}`, {
+  await nvapiFetch('nicoru cancel', `${NVAPI}/v1/users/me/nicoru/send/${encodeURIComponent(nicoruId)}`, {
     method: 'DELETE',
-    credentials: 'include',
-    headers: { ...FRONTEND_HEADERS, 'X-Request-With': 'nicovideo' },
+    headers: { 'X-Request-With': 'nicovideo' },
   });
 }

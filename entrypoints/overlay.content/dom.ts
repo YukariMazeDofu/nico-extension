@@ -7,14 +7,34 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = ''
   return e;
 }
 
-export function iconButton(className: string, name: IconName): HTMLButtonElement {
-  const b = el('button', className);
+export function textButton(className = '', text = ''): HTMLButtonElement {
+  const b = el('button', className, text);
   b.type = 'button';
+  return b;
+}
+
+export function iconButton(className: string, name: IconName): HTMLButtonElement {
+  const b = textButton(className);
   b.append(icon(name));
   return b;
 }
 
 export const setIcon = (b: HTMLButtonElement, name: IconName) => b.replaceChildren(icon(name));
+
+export function slider(className: string, { min, max, step }: { min: number; max: number; step: number | 'any' }): HTMLInputElement {
+  const input = el('input', className);
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  return input;
+}
+
+/** つまみの左の色を付ける割合（`--level`）を、スライダーの範囲の中の `value` の位置にする */
+export function setSliderLevel(input: HTMLInputElement, value: number) {
+  const min = Number(input.min);
+  input.style.setProperty('--level', `${((value - min) / (Number(input.max) - min)) * 100}%`);
+}
 
 /** 新しいタブで開くリンク */
 export function link(href: string, text: string, className = ''): HTMLAnchorElement {

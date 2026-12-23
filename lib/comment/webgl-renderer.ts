@@ -25,8 +25,7 @@ void main() {
 
 interface Entry {
   texture: WebGLTexture;
-  offsetX: number;
-  offsetY: number;
+  pad: number;
   width: number;
   height: number;
 }
@@ -49,6 +48,8 @@ export class WebGlCommentRenderer implements CommentRenderer {
   private originY = 0;
   /** 投稿者のレイヤーを上に重ねる。各レイヤーの中は表示した順 */
   private readonly layers: [Map<PlacedComment, Entry>, Map<PlacedComment, Entry>] = [new Map(), new Map()];
+  /** canvas に何か描いてある */
+  private painted = false;
 
   constructor(root: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -93,7 +94,7 @@ export class WebGlCommentRenderer implements CommentRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, r.canvas);
-    this.layers[c.layer].set(c, { texture, offsetX: r.offsetX, offsetY: r.offsetY, width: r.canvas.width, height: r.canvas.height });
+    this.layers[c.layer].set(c, { texture, pad: r.pad, width: r.canvas.width, height: r.canvas.height });
   }
 
   hide(c: PlacedComment) {
@@ -105,6 +106,9 @@ export class WebGlCommentRenderer implements CommentRenderer {
   }
 
   frame(nowMs: number) {
+    const filled = this.layers.some((layer) => layer.size > 0);
+    if (!filled && !this.painted) return;
+    this.painted = filled;
     const gl = this.gl;
     const k = this.scale;
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -112,7 +116,7 @@ export class WebGlCommentRenderer implements CommentRenderer {
       for (const [c, e] of layer) {
         if (nowMs < c.startMs || nowMs >= c.endMs) continue;
         gl.bindTexture(gl.TEXTURE_2D, e.texture);
-        gl.uniform4f(this.uRect, this.originX + xAt(c, nowMs) * k + e.offsetX, Math.round(this.originY + c.y * k + e.offsetY), e.width, e.height);
+        gl.uniform4f(this.uRect, this.originX + xAt(c, nowMs) * k - e.pad, Math.round(this.originY + c.y * k - e.pad), e.width, e.height);
         gl.uniform1f(this.uOpacity, commentOpacity(c));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
@@ -125,11 +129,13 @@ export class WebGlCommentRenderer implements CommentRenderer {
       layer.clear();
     }
     this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+    this.painted = false;
   }
 
   destroy() {
     this.clear();
     this.gl.deleteProgram(this.program);
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.canvas.remove();
   }
 }

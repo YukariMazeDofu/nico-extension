@@ -1,6 +1,6 @@
 import type { VideoInfo, VideoSummary, WatchData } from '@/lib/nico/watch';
 import { ORIGIN, watchUrl } from '@/lib/nico/urls';
-import { el, link } from './dom';
+import { el, link, textButton } from './dom';
 import { formatCount, formatDateTime } from './format';
 import { type IconName, icon } from './icons';
 import { mountTags } from './tags';
@@ -17,8 +17,7 @@ function parseSeekTime(text: string): number | undefined {
 }
 
 function seekTimeButton(seconds: number) {
-  const b = el('button', 'seek-time');
-  b.type = 'button';
+  const b = textButton('seek-time');
   b.title = 'この位置へ移動';
   b.dataset.seconds = String(seconds);
   return b;
@@ -35,7 +34,7 @@ function watchLink(v: VideoSummary, label: string) {
  * 説明文の HTML を、許可した要素と属性（`a` の http(s) の `href`、`font` の `color`）だけで組み直す。
  * `a.seekTime` は `data-seektime` の秒数を `data-seconds` に持つ `button.seek-time` にする。
  */
-export function sanitizeDescription(html: string): DocumentFragment {
+function sanitizeDescription(html: string): DocumentFragment {
   const src = new DOMParser().parseFromString(html, 'text/html').body;
   const copy = (from: Node, to: Node) => {
     for (const n of from.childNodes) {
@@ -100,7 +99,7 @@ export function renderHeader(root: HTMLElement, w: WatchData, notify: (msg: stri
   const meta = el('div', 'meta');
   meta.append(
     el('span', 'date', formatDateTime(info.registeredAt)),
-    stat('view', '再生', info.count.view),
+    stat('play', '再生', info.count.view),
     stat('comment', 'コメント', info.count.comment),
     stat('mylist', 'マイリスト', info.count.mylist),
   );
@@ -126,8 +125,8 @@ export function renderPanel(root: HTMLElement, info: VideoInfo, seekTo: (seconds
   const facts = el('dl', 'facts');
   if (info.genre) facts.append(el('dt', '', 'ジャンル'), el('dd', '', info.genre));
   if (info.series) {
-    const series = el('dd', 'series');
-    series.append(link(info.series.url, info.series.title, 'series-title'));
+    const series = el('dd');
+    series.append(link(info.series.url, info.series.title));
     const nav = el('div', 'series-nav');
     if (info.series.prev) nav.append(watchLink(info.series.prev, '前'));
     if (info.series.next) nav.append(watchLink(info.series.next, '次'));

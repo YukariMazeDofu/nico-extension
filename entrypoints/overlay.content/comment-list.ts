@@ -1,10 +1,11 @@
+import { countUpTo } from '@/lib/comment/timeline';
 import { log } from '@/lib/log';
-import { NicoApiError } from '@/lib/nico/api';
+import { errorLog, NicoApiError, withReason } from '@/lib/nico/api';
 import type { CommentFork, NvComment, NvThread } from '@/lib/nico/comment';
 import { cancelNicoru, type NicoruBlock, nicoru, nicoruBlockOf } from '@/lib/nico/nicoru';
 import type { WatchContext } from '@/lib/nico/session';
 import { bindSetting, commentListSettings } from '@/lib/settings';
-import { el } from './dom';
+import { el, textButton } from './dom';
 import { formatDateTime, formatTime } from './format';
 import { icon } from './icons';
 
@@ -38,8 +39,7 @@ export interface CommentList {
 
 function errorText(e: unknown): string {
   if (e instanceof NicoApiError && (e.code === 'FORBIDDEN' || e.code === 'PREMIUM_ONLY')) return 'プレミアム会員のみニコれます';
-  if (e instanceof NicoApiError) return `ニコるに失敗しました (${e.code ?? e.status})`;
-  return 'ニコるに失敗しました';
+  return withReason('ニコるに失敗しました', e);
 }
 
 /** 右パネルのコメント一覧。再生位置に追従してスクロールし、ニコる・取り消しができる。 */
@@ -87,11 +87,11 @@ export function mountCommentList(
 
   function rowOf(c: NvComment, threadId: string, fork: CommentFork): Row {
     const e = el('div', `crow${fork === 'owner' ? ' owner' : ''}${c.isMyPost ? ' mine' : ''}`);
-    const vpos = el('button', 'vpos', formatTime(c.vposMs / 1000));
+    const vpos = textButton('vpos', formatTime(c.vposMs / 1000));
     vpos.title = 'この位置へ移動';
     const body = el('span', 'cbody', c.body);
     body.title = `${c.body}\n${formatDateTime(c.postedAt)}${fork === 'owner' ? '（投稿者）' : ''}`;
-    const nicoruButton = el('button', 'nicoru');
+    const nicoruButton = textButton('nicoru');
     e.append(vpos, body, nicoruButton);
     const row = { comment: c, threadId, fork, element: e, nicoruButton };
     rowByElement.set(e, row);
@@ -103,14 +103,7 @@ export function mountCommentList(
   const follow = () => {
     if (!rows.length) return;
     const t = video.currentTime * 1000;
-    let lo = 0;
-    let hi = rows.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (rows[mid]!.comment.vposMs <= t) lo = mid + 1;
-      else hi = mid;
-    }
-    const row = rows[Math.max(0, lo - 1)]!.element;
+    const row = rows[Math.max(0, countUpTo(rows, t, (r) => r.comment.vposMs) - 1)]!.element;
     if (row !== current) {
       current?.classList.remove('current');
       row.classList.add('current');
@@ -136,7 +129,7 @@ export function mountCommentList(
         comment.nicoruCount = r.nicoruCount;
       }
     } catch (e) {
-      log.warn(`nicoru failed: ${e instanceof NicoApiError ? `${e.status} ${e.code}` : e}`);
+      log.warn(`nicoru failed: ${errorLog(e)}`);
       hooks.notify(errorText(e));
     } finally {
       busy.delete(comment);

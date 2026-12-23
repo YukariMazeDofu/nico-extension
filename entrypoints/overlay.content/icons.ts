@@ -15,7 +15,6 @@ const PATHS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   external: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
-  view: '<path class="solid" d="M7 4.5v15l12.5-7.5z"/>',
   mylist: '<path d="M3 6h7l2 2h9v11H3z"/>',
   nicoru: '<circle cx="12" cy="12" r="8.5"/><path class="solid" d="M8.6 9.2a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0M13 9.2a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0"/><path d="M8 13.5a4.5 4.5 0 0 0 8 0"/>',
   like: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
@@ -30,9 +29,14 @@ const PATHS = {
 export type IconName = keyof typeof PATHS;
 
 export function icon(name: IconName): SVGSVGElement {
+  return svgOf('0 0 24 24', PATHS[name]);
+}
+
+/** 飾りの SVG。`content` は固定の文字列だけを渡す */
+export function svgOf(viewBox: string, content: string): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('viewBox', viewBox);
   svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML = PATHS[name];
+  svg.innerHTML = content;
   return svg;
 }

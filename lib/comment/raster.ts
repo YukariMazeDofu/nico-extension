@@ -13,9 +13,8 @@ export const commentOpacity = (c: PlacedComment) => (c.spec.live ? LIVE_OPACITY 
 
 export interface Raster {
   canvas: OffscreenCanvas;
-  /** 配置の矩形の左上から見た、ビットマップの左上の位置（px） */
-  offsetX: number;
-  offsetY: number;
+  /** 配置の矩形から上下左右に広げた幅（px） */
+  pad: number;
 }
 
 /** コメント 1 件を `scale` 倍の大きさでビットマップに描く。縁取りの分だけ配置の矩形より広い。自分の投稿は配置の矩形の外側を黄色の枠で囲む。 */
@@ -48,5 +47,5 @@ export function rasterize(c: PlacedComment, scale: number): Raster {
     g.strokeStyle = MINE_BORDER_COLOR;
     g.strokeRect(pad - w / 2, pad - w / 2, c.width * scale + w, c.height * scale + w);
   }
-  return { canvas, offsetX: -pad, offsetY: -pad };
+  return { canvas, pad };
 }

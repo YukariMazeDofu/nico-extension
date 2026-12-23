@@ -1,4 +1,4 @@
-import { el } from './dom';
+import { el, textButton } from './dom';
 
 export interface PanelTab<Id extends string> {
   id: Id;
@@ -30,8 +30,7 @@ export function mountPanel<Id extends string>(tabs: PanelTab<Id>[], top?: HTMLEl
     }
   };
   for (const t of tabs) {
-    const b = el('button', 'tab', t.label);
-    b.type = 'button';
+    const b = textButton('tab', t.label);
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => select(t.id));
     buttons.set(t.id, b);

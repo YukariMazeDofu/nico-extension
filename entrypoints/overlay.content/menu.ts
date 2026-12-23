@@ -1,4 +1,4 @@
-import { el } from './dom';
+import { el, setSliderLevel, slider, textButton } from './dom';
 
 export type MenuEntry =
   | { kind: 'toggle'; label: string; checked: () => boolean; run: () => void }
@@ -13,7 +13,6 @@ export type MenuEntry =
     };
 
 export interface Menu {
-  readonly element: HTMLElement;
   readonly isOpen: boolean;
   /** `(clientX, clientY)` を左上にして開き、`bounds` からはみ出さない位置に寄せる */
   openAt(clientX: number, clientY: number): void;
@@ -47,8 +46,7 @@ export function mountMenu(
         switch (entry.kind) {
           case 'toggle':
           case 'action': {
-            const b = el('button', 'menu-item', entry.label);
-            b.type = 'button';
+            const b = textButton('menu-item', entry.label);
             if (entry.kind === 'toggle') {
               b.role = 'menuitemcheckbox';
               b.ariaChecked = String(entry.checked());
@@ -64,16 +62,12 @@ export function mountMenu(
           }
           case 'range': {
             const row = el('label', 'menu-item');
-            const input = el('input', 'menu-range');
-            input.type = 'range';
-            input.min = '0';
-            input.max = '1';
-            input.step = 'any';
+            const input = slider('menu-range', { min: 0, max: 1, step: 'any' });
             input.value = String(entry.value());
-            input.style.setProperty('--level', `${entry.value() * 100}%`);
+            setSliderLevel(input, entry.value());
             input.addEventListener('input', () => {
               entry.input(Number(input.value));
-              input.style.setProperty('--level', `${entry.value() * 100}%`);
+              setSliderLevel(input, entry.value());
             });
             row.append(el('span', '', entry.label), input);
             return row;
@@ -125,7 +119,6 @@ export function mountMenu(
   );
 
   return {
-    element,
     get isOpen() {
       return !element.hidden;
     },

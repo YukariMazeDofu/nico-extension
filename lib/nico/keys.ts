@@ -1,4 +1,4 @@
-import { FRONTEND_HEADERS, NicoApiError, nicoFetch } from './api';
+import { NicoApiError, nvapiFetch } from './api';
 import { NVAPI } from './urls';
 
 export type CommentKeyKind = 'post' | 'nicoru';
@@ -12,10 +12,7 @@ function commentKey<K>(kind: CommentKeyKind, query: Record<string, string>): Pro
   const k = cacheKey(kind, query);
   let key = keys.get(k);
   if (!key) {
-    key = nicoFetch(`comment/keys/${kind}`, `${NVAPI}/v1/comment/keys/${kind}?${new URLSearchParams({ ...query, pc: '1' })}`, {
-      credentials: 'include',
-      headers: FRONTEND_HEADERS,
-    });
+    key = nvapiFetch(`comment/keys/${kind}`, `${NVAPI}/v1/comment/keys/${kind}?${new URLSearchParams({ ...query, pc: '1' })}`);
     key.catch(() => keys.delete(k));
     keys.set(k, key);
   }

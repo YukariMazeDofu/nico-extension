@@ -24,6 +24,18 @@ export interface CommentRenderer {
   destroy(): void;
 }
 
+/** `keyOf` の昇順に並んだ `items` のうち、`keyOf` が `max` 以下のものの個数 */
+export function countUpTo<T>(items: T[], max: number, keyOf: (item: T) => number): number {
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (keyOf(items[mid]!) <= max) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 const LOOKAHEAD_MS = 500;
 
 /** 動画の時刻に応じて、表示するコメントを描画器に出し入れする。 */
@@ -53,15 +65,8 @@ export class CommentTimeline {
   /** 表示中のコメントを捨てて、`nowMs` の時点から並べ直す。 */
   seek(nowMs: number) {
     this.clear();
-    let lo = 0;
-    let hi = this.comments.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.comments[mid]!.startMs <= nowMs + LOOKAHEAD_MS) lo = mid + 1;
-      else hi = mid;
-    }
-    this.next = lo;
-    for (const c of this.comments.slice(0, lo)) {
+    this.next = countUpTo(this.comments, nowMs + LOOKAHEAD_MS, (c) => c.startMs);
+    for (const c of this.comments.slice(0, this.next)) {
       if (c.endMs > nowMs) this.show(c);
     }
   }

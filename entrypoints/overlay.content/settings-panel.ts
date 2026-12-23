@@ -13,7 +13,7 @@ import {
 } from '@/lib/settings';
 import { checkConnection, normalizeSyncUrl } from '@/lib/sync/client';
 import { pendingViews } from '@/lib/sync/views';
-import { el } from './dom';
+import { el, textButton } from './dom';
 import { formatCount } from './format';
 import { type Choice, rangeSetting, segmented, urlSetting } from './setting-controls';
 
@@ -49,8 +49,7 @@ function segmentedSetting<T>(title: string, hint: string, choices: Choice<T>[], 
 function resumeSetting(onCleared: () => void, signal: AbortSignal): HTMLElement {
   const section = el('section', 'setting');
   const count = el('span', 'setting-value');
-  const clear = el('button', 'setting-button', 'すべて消す');
-  clear.type = 'button';
+  const clear = textButton('setting-button', 'すべて消す');
   clear.addEventListener('click', () => clearResume().then(onCleared));
   const start = el('div', 'setting-row');
   start.append('開いたとき', segmented('segmented resume-start', '開いたとき', RESUME_STARTS, resumeStartSetting, signal));
@@ -73,8 +72,7 @@ function resumeSetting(onCleared: () => void, signal: AbortSignal): HTMLElement 
 /** 同期サーバーの URL・「接続を確かめる」・溜めている履歴の件数 */
 function syncServerSection(signal: AbortSignal): HTMLElement {
   const section = el('section', 'setting sync-server');
-  const check = el('button', 'setting-button', '接続を確かめる');
-  check.type = 'button';
+  const check = textButton('setting-button', '接続を確かめる');
   const status = el('span', 'sync-status');
   status.setAttribute('role', 'status');
   const checkRow = el('div', 'setting-row');

@@ -1,6 +1,6 @@
 import type { VideoInfo } from '@/lib/nico/watch';
 import { tagUrl } from '@/lib/nico/urls';
-import { el, link } from './dom';
+import { el, link, textButton } from './dom';
 import { icon } from './icons';
 
 /** 並びの先頭から `available` に収まる個数。`gap` は要素の間隔 */
@@ -14,15 +14,14 @@ function countFitting(widths: number[], available: number, gap: number): number 
 export function mountTags(tags: VideoInfo['tags'], signal: AbortSignal): HTMLElement {
   const root = el('div', 'tags');
   const items = tags.map((t) => {
-    const a = link(tagUrl(t.name), t.name, t.isLocked ? 'tag locked' : 'tag');
+    const a = link(tagUrl(t.name), t.name, 'tag');
     if (t.isLocked) {
       a.title = 'ロックされたタグ';
       a.prepend(icon('lock'));
     }
     return a;
   });
-  const more = el('button', 'tag tag-more');
-  more.type = 'button';
+  const more = textButton('tag tag-more');
   root.append(...items, more);
 
   let expanded = false;
