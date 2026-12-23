@@ -29,6 +29,7 @@ export function mountTags(tags: VideoInfo['tags'], signal: AbortSignal): HTMLEle
     root.classList.toggle('expanded', expanded);
     more.setAttribute('aria-expanded', String(expanded));
     more.title = expanded ? '' : 'タグをすべて表示';
+    more.ariaLabel = null;
     more.textContent = expanded ? '閉じる' : `+${items.length}`;
     for (const e of [...items, more]) e.hidden = false;
     const width = (e: HTMLElement) => e.getBoundingClientRect().width;
@@ -40,6 +41,7 @@ export function mountTags(tags: VideoInfo['tags'], signal: AbortSignal): HTMLEle
       const shown = countFitting(widths, available - width(more) - gap, gap);
       items.forEach((e, i) => (e.hidden = i >= shown));
       more.textContent = `+${items.length - shown}`;
+      more.ariaLabel = `${more.title}（${more.textContent}）`;
     }
     more.hidden = allFit;
   };

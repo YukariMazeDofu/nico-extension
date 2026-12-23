@@ -34,9 +34,11 @@ export function mountCommentForm(video: HTMLVideoElement, context: Promise<Watch
   const form = el('form', 'post');
   const commands = el('input', 'post-commands');
   commands.placeholder = 'コマンド';
+  commands.ariaLabel = 'コマンド';
   commands.title = 'コマンド（例: ue red big）';
   const body = el('input', 'post-body');
   body.placeholder = '読み込み中…';
+  body.ariaLabel = 'コメント';
   const submit = el('button', 'post-submit', 'コメント');
   for (const e of [commands, body]) {
     e.type = 'text';

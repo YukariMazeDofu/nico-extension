@@ -62,11 +62,13 @@ export function urlSetting(
   input.addEventListener('change', () => {
     const value = normalize(input.value);
     error.hidden = value !== undefined;
+    input.ariaInvalid = String(value === undefined);
     if (value !== undefined) setting.setValue(value);
   });
   bindSetting(setting, (value) => {
     input.value = value;
     error.hidden = true;
+    input.ariaInvalid = 'false';
   }, signal);
   return row;
 }

@@ -54,7 +54,9 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   const video = el('video');
   const commentRoot = el('div', 'comments');
   const message = el('div', 'message');
+  message.role = 'status';
   const osd = el('div', 'osd');
+  osd.role = 'status';
   const controls = el('div', 'controls');
   const seekBar = mountSeekBar(video, signal);
   const play = iconButton('cbtn play', 'play');
@@ -64,6 +66,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   forward.title = `${SEEK_STEP} 秒進む (→)`;
   const mute = iconButton('cbtn mute', 'volume');
   const volume = slider('volume', { min: 0, max: 1, step: 'any' });
+  volume.ariaLabel = '音量';
   const rate = el('select', 'cbtn rate');
   rate.title = '再生速度';
   for (const r of RATES) rate.append(new Option(`${r}x`, String(r)));
@@ -75,6 +78,8 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   fullscreen.title = '全画面 (F)';
   const more = iconButton('cbtn more', 'more');
   more.title = 'メニュー';
+  more.ariaHasPopup = 'menu';
+  more.ariaExpanded = 'false';
   const bar = el('div', 'bar');
   const barStart = el('div', 'bar-group');
   barStart.append(play, mute, volume, seekBar.timeLabel);

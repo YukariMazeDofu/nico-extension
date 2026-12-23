@@ -82,6 +82,7 @@ export function mountCommentList(
     button.setAttribute('aria-pressed', String(!!comment.nicoruId));
     button.classList.toggle('zero', !comment.nicoruCount);
     button.title = block ? BLOCK_TEXT[block] : comment.nicoruId ? 'ニコるを取り消す' : 'ニコる';
+    button.ariaLabel = `${button.title}（${comment.nicoruCount}）`;
     button.replaceChildren(icon('nicoru'), comment.nicoruCount ? String(comment.nicoruCount) : '');
   }
 

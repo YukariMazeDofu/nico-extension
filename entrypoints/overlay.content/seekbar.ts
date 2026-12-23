@@ -31,6 +31,7 @@ export function mountSeekBar(video: HTMLVideoElement, signal: AbortSignal): Seek
   const buffered = el('div', 'seek-buffered');
   const input = el('input', 'seek-input');
   input.type = 'range';
+  input.ariaLabel = '再生位置';
   input.min = '0';
   input.step = 'any';
   input.value = '0';
@@ -45,6 +46,7 @@ export function mountSeekBar(video: HTMLVideoElement, signal: AbortSignal): Seek
   const renderTime = () => {
     const position = seeking ? Number(input.value) : video.currentTime;
     timeLabel.textContent = `${formatTime(position)} / ${formatTime(video.duration)}`;
+    input.ariaValueText = timeLabel.textContent;
     if (!seeking) input.value = String(video.currentTime);
     element.style.setProperty('--played', pct(position));
   };

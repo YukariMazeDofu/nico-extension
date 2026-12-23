@@ -18,7 +18,8 @@ export interface Panel<Id extends string> {
 export function mountPanel<Id extends string>(tabs: PanelTab<Id>[], top?: HTMLElement): Panel<Id> {
   const element = el('aside', 'panel');
   const tabList = el('div', 'tabs');
-  tabList.setAttribute('role', 'tablist');
+  tabList.role = 'tablist';
+  tabList.ariaLabel = '動画の情報';
   const buttons = new Map<Id, HTMLButtonElement>();
   const select = (id: Id) => {
     for (const t of tabs) {
@@ -31,11 +32,14 @@ export function mountPanel<Id extends string>(tabs: PanelTab<Id>[], top?: HTMLEl
   };
   for (const t of tabs) {
     const b = textButton('tab', t.label);
-    b.setAttribute('role', 'tab');
+    b.role = 'tab';
+    b.id = `tab-${t.id}`;
     b.addEventListener('click', () => select(t.id));
     buttons.set(t.id, b);
     tabList.append(b);
     t.element.classList.add('tabpanel');
+    t.element.role = 'tabpanel';
+    t.element.setAttribute('aria-labelledby', b.id);
   }
   tabList.append(...tabs.flatMap((t) => (t.tool ? [t.tool] : [])));
   if (top) element.append(top);

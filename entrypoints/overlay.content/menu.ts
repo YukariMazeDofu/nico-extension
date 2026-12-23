@@ -33,6 +33,7 @@ export function mountMenu(
 ): Menu {
   const element = el('div', 'menu');
   element.role = 'menu';
+  element.ariaLabel = 'メニュー';
   element.hidden = true;
   bounds.append(element);
   let opener: HTMLElement | null = null;
@@ -103,6 +104,7 @@ export function mountMenu(
   const close = () => {
     if (element.hidden) return false;
     element.hidden = true;
+    if (opener) opener.ariaExpanded = 'false';
     opener = null;
     onClose();
     return true;
@@ -130,6 +132,7 @@ export function mountMenu(
       if (opener === anchor && close()) return;
       show();
       opener = anchor;
+      anchor.ariaExpanded = 'true';
       const r = anchor.getBoundingClientRect();
       place(r.right - element.offsetWidth, r.top - element.offsetHeight - 4);
     },
