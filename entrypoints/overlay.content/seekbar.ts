@@ -13,6 +13,9 @@ export interface SeekBar {
   setResume(sec: number | null): void;
 }
 
+/** ドラッグ中、シークが終わってから次のシークまで空ける時間。移った先の映像を画面に出す */
+const DRAG_SEEK_GAP_MS = 400;
+
 /** 前回の再生位置の印。白い縦棒と、その下に接する ▲ */
 function resumeMarker(): HTMLButtonElement {
   const button = textButton('seek-resume');
@@ -39,8 +42,8 @@ export function mountSeekBar(video: HTMLVideoElement, signal: AbortSignal): Seek
   resume.hidden = true;
   element.append(track, buffered, input, resume);
   const timeLabel = el('span', 'time');
-  /** つまみをドラッグしている間だけある。`sought` は最後にシークした位置 */
-  let drag: { playing: boolean; sought?: number } | undefined;
+  /** つまみをドラッグしている間だけある。`sought` は最後にシークした位置、`gap` は次のシークまで空けている間のタイマー */
+  let drag: { playing: boolean; sought?: number; gap?: number } | undefined;
   let resumeSec: number | null = null;
 
   const pct = (t: number) => `${((t / (video.duration || 1)) * 100).toFixed(3)}%`;
@@ -65,10 +68,10 @@ export function mountSeekBar(video: HTMLVideoElement, signal: AbortSignal): Seek
     resume.title = `前回 ${formatTime(resumeSec)}`;
   };
 
-  /** 前のシークが終わっていて、つまみが動いていれば、つまみの位置へシークする */
+  /** 前のシークが終わって `DRAG_SEEK_GAP_MS` たっていて、つまみが動いていれば、つまみの位置へシークする */
   const followThumb = () => {
     const to = Number(input.value);
-    if (!drag || video.seeking || to === drag.sought) return;
+    if (!drag || video.seeking || drag.gap || to === drag.sought) return;
     drag.sought = to;
     const ended = video.ended;
     video.currentTime = to;
@@ -76,6 +79,15 @@ export function mountSeekBar(video: HTMLVideoElement, signal: AbortSignal): Seek
     if (ended && drag.playing) tryPlay(video);
   };
 
+  const startGap = () => {
+    if (!drag) return;
+    const d = drag;
+    clearTimeout(d.gap);
+    d.gap = window.setTimeout(() => {
+      d.gap = undefined;
+      followThumb();
+    }, DRAG_SEEK_GAP_MS);
+  };
   const release = () => {
     if (!drag) return;
     drag = undefined;
@@ -83,7 +95,7 @@ export function mountSeekBar(video: HTMLVideoElement, signal: AbortSignal): Seek
     if (video.currentTime !== to) video.currentTime = to;
   };
 
-  video.addEventListener('seeked', followThumb, { signal });
+  video.addEventListener('seeked', startGap, { signal });
   video.addEventListener('timeupdate', renderTime, { signal });
   video.addEventListener('progress', renderBuffered, { signal });
   video.addEventListener(

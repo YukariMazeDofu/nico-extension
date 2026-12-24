@@ -223,6 +223,20 @@ async def main(a):
             await page.mouse.up()
             await page.evaluate(f"() => {SHADOW}.querySelector('video').play()")
             await report(name, before, mid)
+
+        # 3 秒かけて動かし続け、シークの間隔を見る
+        await page.evaluate(f"""() => {{ const v = {SHADOW}.querySelector('video'); window.seekLog = [];
+            for (const type of ['seeking', 'seeked']) v.addEventListener(type, () => window.seekLog.push([type, performance.now()])); }}""")
+        await page.mouse.move(at(0.1), by)
+        await page.mouse.down()
+        for i in range(60):
+            await page.mouse.move(at(0.1 + 0.01 * i), by)
+            await page.wait_for_timeout(50)
+        seeks = await page.evaluate("() => window.seekLog")
+        await page.mouse.up()
+        gaps = [b[1] - a[1] for a, b in zip(seeks, seeks[1:]) if (a[0], b[0]) == ("seeked", "seeking")]
+        print("seek drag pace:", {"seeks": sum(k == "seeking" for k, _ in seeks), "minGapMs": round(min(gaps, default=0))})
+        await page.wait_for_timeout(1000)
         await page.evaluate(f"() => {SHADOW}.querySelector('video').pause()")
 
         # メニュー: 右クリック（タッチの直後はマウス互換のイベントとして無視するので待つ）
