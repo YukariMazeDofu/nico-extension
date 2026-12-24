@@ -8,7 +8,6 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | --- | --- |
 | `permissions` | `storage`・`declarativeNetRequest` |
 | `host_permissions` | `https://www.nicovideo.jp/*`・`https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*` |
-| `declarative_net_request` | `public/rules.json`（静的な規則 3 つ） |
 | `minimum_chrome_version` | 126 |
 | content script | `entrypoints/overlay.content/`、`matches: https://www.nicovideo.jp/*`、`cssInjectionMode: 'ui'` |
 | content script | `entrypoints/webui.content.ts`、`matches: https://*.ts.net/*`・`http://localhost/*`・`http://127.0.0.1/*`、`runAt: 'document_start'` |
@@ -44,7 +43,8 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | 共通 | `lib/resume.ts` | 前回の再生位置の記録（読み書き、1,000 件の上限、すべて消す）と、開いたときの再生の位置（URL の `from`・設定・記録から決める） |
 | 未視聴リスト | `lib/sync/target.ts` | 一覧のページの URL から登録の種類と ID を取る |
 | 未視聴リスト | `lib/sync/client.ts` | 同期サーバーの API の呼び出し（service worker への `sendMessage`、型は `server/src/types.ts`） |
-| 未視聴リスト | `entrypoints/background.ts` | 同期サーバーへの通信の中継 |
+| 共通 | `entrypoints/background.ts` | 要求の書き換えの規則の登録、同期サーバーへの通信の中継 |
+| API | `lib/nico/request-rules.ts` | watch ページへの要求の書き換えの規則 |
 | 未視聴リスト | `lib/sync/relay.ts` | 中継の要求と応答の型 |
 | 未視聴リスト | `lib/sync/views.ts` | 履歴の送信と、`local:pendingViews` への溜め・送り直し |
 | 未視聴リスト | `entrypoints/webui.content.ts` | 同期サーバーの Web UI のページの `<html>` に `data-nico-ext-views` を付ける |
@@ -70,6 +70,16 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 
 - API 層は DOM の UI に依存しない（`watch.ts` の `DOMParser` を除く）。コメント層の `spec.ts`・`layout.ts`・`ng.ts`・`heatmap.ts` は純粋な関数。
 - 描画器は `CommentRenderer`（`setView`・`show`・`hide`・`frame`・`clear`・`destroy`）を実装すれば差し替えられる。
+
+## 要求の書き換え
+
+watch ページへの要求を書き換える declarativeNetRequest の規則 3 つ（公式で開く・直接開く・User-Agent）は `lib/nico/request-rules.ts` に置く。
+
+- background が、拡張のインストール・更新・再読み込み（`runtime.onInstalled`）とブラウザの起動（`runtime.onStartup`）で、動的な規則（`updateDynamicRules`）として登録する。登録済みの規則はすべて置き換える。
+- 規則はブラウザのプロファイルに保存され、background が止まっていても効く。
+- マニフェストの `declarative_net_request`（静的な規則）は使わない。Titanium 159（Android）は、静的な規則を持つ拡張をフォルダから読み込めない（`Internal error while parsing rules`）。
+
+- **確かめ方**: `direct_probe.py`（`--android` を含む）。ビルドの `manifest.json` に `declarative_net_request` がない。Titanium で「パッケージ化されていない拡張機能を読み込む」が成功する。
 
 ## データの流れ
 

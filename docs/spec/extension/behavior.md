@@ -15,7 +15,7 @@
 
 `/watch/{id}` をページ遷移で開いたとき（アドレスバー、ブックマーク、外部サイトのリンク、新しいタブ）も自作プレイヤーで開く。
 
-1. 静的な declarativeNetRequest の規則（`public/rules.json`）で、`main_frame` の `https://www.nicovideo.jp/watch/{sm|nm|so}{数字}{クエリ}` を `https://www.nicovideo.jp/robots.txt#nico-ext-watch/{id}{クエリ}` にリダイレクトする。サーバーへの要求は `/robots.txt`（スクリプトを持たないテキスト）で、動画 ID とクエリはフラグメントに載せる。
+1. 動的な declarativeNetRequest の規則（[要求の書き換え](architecture.md#要求の書き換え)）で、`main_frame` の `https://www.nicovideo.jp/watch/{sm|nm|so}{数字}{クエリ}` を `https://www.nicovideo.jp/robots.txt#nico-ext-watch/{id}{クエリ}` にリダイレクトする。サーバーへの要求は `/robots.txt`（スクリプトを持たないテキスト）で、動画 ID とクエリはフラグメントに載せる。
 1. クエリに `nico-ext=off` を含む URL は、優先度の高い `allow` の規則でリダイレクトしない。
 1. content script はページが `/robots.txt` でフラグメントが `#nico-ext-watch/{id}{クエリ}` なら、`history.replaceState` でアドレスバーを `/watch/{id}{クエリ}` に戻してオーバーレイを開く。タブのタイトルを、開いたときに `ニコニコ動画`、動画の情報を読んだら `{動画タイトル} - ニコニコ動画` にする。
 1. 閉じたとき:
@@ -43,7 +43,7 @@
 Android のブラウザ（UA に `Android` を含む。Titanium など）でも、ブラウザの「PC 版サイト」に切り替えずに、[直接開いた](#直接開く)動画を再生する。
 
 - `www.nicovideo.jp` は UA に `Android` を含む要求のページを `sp.nicovideo.jp` へ 302 でリダイレクトする（[watch-page.md](../niconico/watch-page.md#取得)）。
-- 静的な declarativeNetRequest の規則（`public/rules.json`）で、`xmlhttprequest` の `https://www.nicovideo.jp/watch/` への要求の `User-Agent` を `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36` に書き換える。規則はどの環境でも有効。
+- 動的な declarativeNetRequest の規則（[要求の書き換え](architecture.md#要求の書き換え)）で、`xmlhttprequest` の `https://www.nicovideo.jp/watch/` への要求の `User-Agent` を `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36` に書き換える。規則はどの環境でも有効。
 - 対象は直接開いたときだけ。[リンクのクリック](#リンクのクリック)と[公式で開く](#公式で開く)は、ページ自体が `sp.nicovideo.jp` へ移るため、PC 版サイトに切り替えたときだけ動く。
 - オーバーレイを開いている間は、`<meta name="viewport" content="width=device-width, initial-scale=1">` をページに置き、端末の幅で描く。もとの viewport の meta があれば、閉じたときにその内容に戻す。なければ置いた meta を除く。
 
