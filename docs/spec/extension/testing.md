@@ -24,7 +24,7 @@ mise exec -- pnpm build     # 出力は .output/chrome-mv3
 | `list_probe.py` | `<動画 ID> [--shot out.png]`（`sm27201969`） | コメント一覧の件数・順序・再生位置への追従・時刻のクリック・ホバー中は追従しない・自動スクロールの復元・ニコるが無効・タブ |
 | `ng_probe.py` | `<動画 ID> [--shot out.png]`（`sm9`） | 共有 NG レベルごとの件数（`score` から数えた件数と一覧・タブの `title`・流すコメント）、復元 |
 | `heatmap_probe.py` | `<動画 ID> [--shot out.png]`（`sm9`） | 帯の色と `voltageZone` の対応、帯の太さ、表示・隠す、強調のスライダー、復元 |
-| `resume_probe.py` | `<動画 ID>`（`sm9`） | 前回の再生位置の印・先頭からの再生・印のクリック・3 秒未満で書かない・`ended` で消す・1,000 件の上限・すべて消す・前回の位置から再生する設定・URL の `from` からの再生 |
+| `resume_probe.py` | `<動画 ID>`（`sm9`） | 前回の再生位置の印・先頭からの再生・印のクリック・別のプロファイルとの共有・3 秒未満で書かない・`ended` で消す・すべて消す・前回の位置から再生する設定・応答が遅いときと届かないとき・URL の `from` からの再生。`server/` の同期サーバーを一時ディレクトリの DB で起動して使う。`run_probes.sh` に入れず、単独で流す |
 | `description_probe.py` | `<動画 ID>`（`sm46878133`） | 説明文の再生位置のボタンの数と秒数、押したときの移動と再生・一時停止の状態 |
 | `title_probe.py` | `<動画 ID>`（`sm46878133`） | タイトルのカーソルと `title`、押したときのクリップボードの文字と OSD、書き込みを拒んだときの OSD |
 | `touch_probe.py` | `<動画 ID>`（`sm9`） | Android の UA・412×915 のモバイルの画面での viewport の幅、バーの項目と大きさ・5 秒戻る・進むのボタン、画面を横にして戻したときの再生、シークバーのドラッグ、メニュー（右クリック・長押し・⋮ のボタンで開く、項目、Esc と外の押下で閉じる）、タップ・ダブルタップ・長押し・横に動かすシーク |
@@ -39,12 +39,12 @@ PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.t
 
 - `PLAYWRIGHT_BROWSERS_PATH` は Playwright の Chromium を置くディレクトリ。`playwright install chromium` は固定した版の Chromium がなければ取得し、あれば何もしない。
 - 共通部分は `scripts/probe_common.py`。`launch(ext, **options)` は拡張をプローブごとに一時ディレクトリへ複製して読み込み、動的な規則（`/watch/` のリダイレクト）が有効になるまで最大 30 秒待つ。ロケールは `ja-JP`、プロキシは環境変数 `HTTPS_PROXY` を渡し、`127.0.0.1` と `localhost` はプロキシを通さない。
-- 同期サーバーを使う `server_probe.py`・`webui_probe.py`・`subscribe_probe.py` の共通部分は `scripts/server_common.py`（一時ディレクトリの DB での起動・止める・起動し直す、プロキシを通さない API の呼び出し、確かめの結果の数え方）。
+- 同期サーバーを使う `server_probe.py`・`webui_probe.py`・`subscribe_probe.py`・`resume_probe.py` の共通部分は `scripts/server_common.py`（一時ディレクトリの DB での起動・止める・起動し直す、プロキシを通さない API の呼び出し、確かめの結果の数え方）。
 - ネットワークの許可が要る環境では `*.nicovideo.jp`・`*.nimg.jp` を許可する。
 
 ## 変更の前後で比べる
 
-1. 変更前の main をビルドし、`PLAYWRIGHT_BROWSERS_PATH=<dir> sh scripts/run_probes.sh <基準の出力先>` を流す（12 本を同時に、約 5 分）。`run_probes.sh` は最初に `playwright install chromium` を流し、失敗したら止まる。各プローブの出力は `<出力先>/<名前>.txt`、最後の行が `exit {終了コード}`。
+1. 変更前の main をビルドし、`PLAYWRIGHT_BROWSERS_PATH=<dir> sh scripts/run_probes.sh <基準の出力先>` を流す（11 本を同時に、約 5 分）。`run_probes.sh` は最初に `playwright install chromium` を流し、失敗したら止まる。各プローブの出力は `<出力先>/<名前>.txt`、最後の行が `exit {終了コード}`。
 1. 変更後にビルドして `run_probes.sh <変更後の出力先>` を流す。
 1. `sh scripts/cmp_probes.sh <基準> <変更後>` で差を見る。時刻・動画 ID・タイトル・処理時間を伏せて比べ、最後に視聴イベントとコメントの取得の件数を並べる。
 1. 差が期待どおりの変更だけなら一致とみなす。

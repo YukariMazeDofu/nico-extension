@@ -12,6 +12,7 @@ import type {
   LogEntry,
   LogLevel,
   LogSettings,
+  Position,
   Settings,
   Subscription,
   UnwatchedGroup,
@@ -21,6 +22,8 @@ import type {
 
 export const DEFAULT_SETTINGS: Settings = { defaultIntervalSec: 3600, staleDays: 180, viewsMaxCount: 1000, viewsMaxDays: 7 };
 export const DEFAULT_LOG_SETTINGS: LogSettings = { level: "info", maxCount: 10000, maxDays: 30 };
+// 再生位置の記録の件数の上限。
+const POSITIONS_MAX_COUNT = 1000;
 
 const DDL = `
 CREATE TABLE accounts (
@@ -125,8 +128,20 @@ CREATE TABLE server_settings (
 );
 `;
 
+// 版 5: 再生位置の記録。
+const MIGRATION_5 = `
+CREATE TABLE positions (
+  account_id TEXT NOT NULL,
+  video_id TEXT NOT NULL,
+  sec INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (account_id, video_id)
+);
+CREATE INDEX idx_positions_account_at ON positions (account_id, at);
+`;
+
 // 版ごとのスキーマの変更。添字 + 1 が版。
-const MIGRATIONS = [DDL, MIGRATION_2, MIGRATION_3, MIGRATION_4];
+const MIGRATIONS = [DDL, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5];
 
 type Row = Record<string, unknown>;
 
@@ -174,6 +189,7 @@ export interface ImportResult {
   subscriptions: number;
   watched: number;
   views: number;
+  positions: number;
   added: ListKey[];
 }
 
@@ -270,6 +286,14 @@ export class Db {
   private readonly viewsDelOlderThan: StatementSync;
   private readonly viewsDelBeyond: StatementSync;
 
+  private readonly positionGet: StatementSync;
+  private readonly positionUpsert: StatementSync;
+  private readonly positionsCount: StatementSync;
+  private readonly positionDel: StatementSync;
+  private readonly positionsDelAccount: StatementSync;
+  private readonly positionsExport: StatementSync;
+  private readonly positionsDelBeyond: StatementSync;
+
   private readonly listRow: StatementSync;
   private readonly listDue: StatementSync;
   private readonly listAll: StatementSync;
@@ -363,6 +387,18 @@ export class Db {
     this.viewsDelOlderThan = p("DELETE FROM views WHERE account_id = ?1 AND at < ?2");
     this.viewsDelBeyond = p(
       "DELETE FROM views WHERE rowid IN (SELECT rowid FROM views WHERE account_id = ?1 ORDER BY at DESC LIMIT -1 OFFSET ?2)",
+    );
+
+    this.positionGet = p("SELECT video_id, sec, at FROM positions WHERE account_id = ? AND video_id = ?");
+    this.positionUpsert = p(
+      "INSERT INTO positions (account_id, video_id, sec, at) VALUES (?, ?, ?, ?) ON CONFLICT (account_id, video_id) DO UPDATE SET sec = excluded.sec, at = excluded.at",
+    );
+    this.positionsCount = p("SELECT COUNT(*) AS count FROM positions WHERE account_id = ?");
+    this.positionDel = p("DELETE FROM positions WHERE account_id = ? AND video_id = ?");
+    this.positionsDelAccount = p("DELETE FROM positions WHERE account_id = ?");
+    this.positionsExport = p("SELECT video_id, sec, at FROM positions WHERE account_id = ?");
+    this.positionsDelBeyond = p(
+      "DELETE FROM positions WHERE rowid IN (SELECT rowid FROM positions WHERE account_id = ?1 ORDER BY at DESC LIMIT -1 OFFSET ?2)",
     );
 
     this.listRow = p("SELECT fetched_at, latest_item_at, error_at FROM lists WHERE type = ? AND id = ?");
@@ -705,6 +741,10 @@ export class Db {
     };
   }
 
+  private positionFrom(row: Row): Position {
+    return { videoId: String(row.video_id), sec: Number(row.sec), at: Number(row.at) };
+  }
+
   listVideosForSubscription(
     account: string,
     type: ListType,
@@ -835,6 +875,37 @@ export class Db {
     return (this.viewsList.all(account, before, limit) as Row[]).map((row) => this.viewFrom(row));
   }
 
+  position(account: string, videoId: string): Position | null {
+    const row = this.positionGet.get(account, videoId) as Row | undefined;
+    return row === undefined ? null : this.positionFrom(row);
+  }
+
+  countPositions(account: string): number {
+    return Number((this.positionsCount.get(account) as Row).count);
+  }
+
+  // 位置を書き、`POSITIONS_MAX_COUNT` 件を超えたら `at` の古いものから消す。
+  setPosition(account: string, videoId: string, sec: number, at: number): void {
+    this.tx(() => {
+      this.positionUpsert.run(account, videoId, sec, at);
+      this.prunePositionsTx(account);
+    });
+  }
+
+  removePosition(account: string, videoId: string): void {
+    this.positionDel.run(account, videoId);
+  }
+
+  // 再生位置の記録をすべて消す。
+  clearPositions(account: string): void {
+    this.positionsDelAccount.run(account);
+  }
+
+  // `POSITIONS_MAX_COUNT` 件を超えた再生位置の記録を `at` の古い順に消す。トランザクションは呼び出し側で張る。
+  private prunePositionsTx(account: string): void {
+    this.positionsDelBeyond.run(account, POSITIONS_MAX_COUNT);
+  }
+
   exportData(account: string): ExportData {
     return {
       format: "nico-list",
@@ -854,11 +925,12 @@ export class Db {
         at: Number(row.at),
       })),
       views: (this.viewsExport.all(account) as Row[]).map((row) => this.viewFrom(row)),
+      positions: (this.positionsExport.all(account) as Row[]).map((row) => this.positionFrom(row)),
     };
   }
 
   applyImport(account: string, data: ExportData): ImportResult {
-    const result: ImportResult = { subscriptions: 0, watched: 0, views: 0, added: [] };
+    const result: ImportResult = { subscriptions: 0, watched: 0, views: 0, positions: 0, added: [] };
     this.tx(() => {
       // `viewsMaxCount`・`viewsMaxDays` を持たないファイルはその 2 つを今の値のままにする。
       const current = this.getSettings(account);
@@ -890,7 +962,15 @@ export class Db {
         const run = this.viewIns.run(account, v.videoId, v.at, v.title, v.thumbnailUrl, v.source);
         if (Number(run.changes) > 0) result.views += 1;
       }
+      // 再生位置は、ない動画は足し、ある動画は `at` の新しいほうを残す。
+      for (const pos of data.positions) {
+        const current = this.positionGet.get(account, pos.videoId) as Row | undefined;
+        if (current !== undefined && Number(current.at) >= pos.at) continue;
+        this.positionUpsert.run(account, pos.videoId, pos.sec, pos.at);
+        if (current === undefined) result.positions += 1;
+      }
       this.pruneViewsTx(account);
+      this.prunePositionsTx(account);
       this.recomputeAllNextFetch();
     });
     return result;
@@ -901,6 +981,7 @@ export class Db {
       this.subDelAccount.run(account);
       this.watchedDelAccount.run(account);
       this.viewsDelAccount.run(account);
+      this.positionsDelAccount.run(account);
       this.setSettings(account, DEFAULT_SETTINGS);
       this.listsDelOrphans.run();
     });

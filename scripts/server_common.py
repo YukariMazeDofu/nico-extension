@@ -1,6 +1,8 @@
 """同期サーバーを使うプローブの共通部分。検査の出力と失敗の数え方、プロキシを通さない `Api`、
-`pnpm dev` での同期サーバーの起動と `/healthz` を待つことと止めること。playwright は読み込まない。
+`pnpm dev` での同期サーバーの起動と `/healthz` を待つことと止めること、拡張の service worker での `chrome.storage.local` の読み書き。playwright は読み込まない。
 `uv run --with-requirements scripts/requirements.txt scripts/<name>_probe.py` で実行したプローブから `from server_common import ...` で読み込む。"""
+import asyncio
+import inspect
 import json
 import os
 import shutil
@@ -105,3 +107,39 @@ class Server:
         except subprocess.TimeoutExpired:
             self.proc.kill()
         self.proc = None
+
+
+async def await_until(fn, timeout: float, interval: float = 0.3):
+    """同期・非同期の `fn` を真になるまで繰り返す。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        r = fn()
+        if inspect.isawaitable(r):
+            r = await r
+        if r:
+            return r
+        await asyncio.sleep(interval)
+    return None
+
+
+async def worker_eval(ctx, expression: str, arg, timeout: float = 30):
+    """拡張の service worker で `expression` を `arg` で評価し、`(True, 結果)` を返す。
+    service worker が見つかるまで繰り返す。見つからないまま終われば `None`。"""
+
+    async def once():
+        for w in ctx.service_workers:
+            if not w.url.startswith("chrome-extension://"):
+                continue
+            try:
+                return True, await w.evaluate(expression, arg)
+            except Exception:
+                continue
+        return None
+
+    return await await_until(once, timeout)
+
+
+async def set_storage(ctx, key: str, value) -> None:
+    """拡張の `chrome.storage.local` に書く。"""
+    if not await worker_eval(ctx, "([k, v]) => chrome.storage.local.set({ [k]: v })", [key, value]):
+        raise RuntimeError("service worker not found")

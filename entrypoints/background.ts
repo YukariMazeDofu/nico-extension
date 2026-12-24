@@ -37,7 +37,11 @@ async function relay(request: RelayRequest): Promise<RelayResponse> {
 
 export default defineBackground(() => {
   const registerRules = () => registerRequestRules().catch((e) => log.error(`request rules failed: ${e}`));
-  browser.runtime.onInstalled.addListener(registerRules);
+  browser.runtime.onInstalled.addListener(() => {
+    registerRules();
+    // `local:resume` を消す
+    browser.storage.local.remove('resume');
+  });
   browser.runtime.onStartup.addListener(registerRules);
   browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
     const request = requestOf(message);

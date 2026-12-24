@@ -20,7 +20,7 @@ from datetime import datetime
 from playwright.async_api import async_playwright
 
 from probe_common import proxy
-from server_common import Api, Server, check, finish, wait_until
+from server_common import Api, Server, await_until, check, finish, wait_until
 
 KIND_LABEL = {"user": "ユーザー", "series": "シリーズ", "mylist": "マイリスト"}
 SERIES = "series:153335"
@@ -42,13 +42,7 @@ class WebApi(Api):
 
 async def awith(fn, timeout: float = 20.0):
     """`fn`（async）を真になるまで繰り返す。"""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = await fn()
-        if value:
-            return value
-        await asyncio.sleep(0.2)
-    return None
+    return await await_until(fn, timeout, 0.2)
 
 
 def eq_count(page, selector: str, n: int):
@@ -660,7 +654,7 @@ async def probe_settings(page, api: Api, base: str, tmpdir: str) -> None:
         if await page.locator("#import-msg[hidden]").count() > 0:
             return None
         text = await page.locator("#import-msg").text_content() or ""
-        return re.fullmatch(r"登録 \d+・視聴済み \d+・履歴 \d+ 件を取り込みました", text) or None
+        return re.fullmatch(r"登録 \d+・視聴済み \d+・履歴 \d+・再生位置 \d+ 件を取り込みました", text) or None
 
     msg = await awith(import_ok)
     check("書き出したファイルの取り込みの文", status == 200 and bool(msg), f"({msg.group(0) if msg else None})")
@@ -724,7 +718,7 @@ async def probe_settings(page, api: Api, base: str, tmpdir: str) -> None:
     kept = len(subs_of(api)) == before
     check(
         "すべて消すの確認でキャンセルなら消えない",
-        "登録・視聴済み・履歴をすべて消します。元に戻せません。" in text and has_export and kept,
+        "登録・視聴済み・履歴・再生位置をすべて消します。元に戻せません。" in text and has_export and kept,
     )
 
 

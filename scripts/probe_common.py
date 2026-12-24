@@ -54,3 +54,20 @@ async def launch(ext, **options):
             yield ctx
         finally:
             await ctx.close()
+
+
+async def click_injected_link(page, href: str) -> None:
+    """ページにリンクを差し込んでクリックする。"""
+    await page.evaluate(
+        """(href) => {
+            document.getElementById('probe-link')?.remove();
+            const a = document.createElement('a');
+            a.id = 'probe-link';
+            a.href = href;
+            a.textContent = 'probe';
+            a.style.cssText = 'position:fixed;top:200px;left:0;z-index:2147483646;background:#fff;color:#000;padding:4px';
+            document.body.append(a);
+        }""",
+        href,
+    )
+    await page.click("#probe-link")

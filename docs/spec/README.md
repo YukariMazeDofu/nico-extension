@@ -73,10 +73,11 @@
 | 直接開く | `/watch/{動画 ID}` をページ遷移で開くこと（アドレスバー・外部サイトのリンク・新しいタブなど） |
 | プローブ | 拡張を読み込んだ headless Chromium で動作を確かめるスクリプト（`scripts/*_probe.py`） |
 | 実機の Chrome | 拡張を読み込み、ニコニコ動画にログインした Chrome。GPU で描画する |
-| 同期サーバー | `server/` のサーバー。未視聴リストの登録・視聴済み・履歴を持ち、Web UI を出す。tailnet の中で HTTPS で使う |
+| 同期サーバー | `server/` のサーバー。未視聴リストの登録・視聴済み・履歴と再生位置の記録を持ち、Web UI を出す。tailnet の中で HTTPS で使う |
 | 未視聴リスト | 登録したマイリスト・シリーズ・ユーザーの投稿動画のうち、視聴済みでない動画の一覧。同期サーバーの Web UI に出す |
 | 登録 | 未視聴リストの対象にしたマイリスト・シリーズ・ユーザーの投稿動画 |
 | 履歴 | 拡張か Web UI で動画を開いた記録。同期サーバーに持つ。公式の視聴履歴とは別 |
+| 再生位置の記録 | 動画 ID ごとの、拡張で最後に再生していた位置。同期サーバーに持ち、端末どうしで共有する |
 
 ## 調べ直す手順
 
@@ -144,6 +145,7 @@
 | 開いた動画のリンクが訪問済みの見た目にならない | [web-ui.md](niconico/web-ui.md#訪問済みの見た目) |
 | 一覧のページに登録ボタンが出ない | [lists.md](niconico/lists.md#ページ) |
 | 登録ボタンが「同期サーバーに接続できません」 | [behavior.md](extension/behavior.md#同期サーバーの設定) |
+| 前回の再生位置の印が出ない、設定タブの記録の件数が「—」 | [behavior.md](extension/behavior.md#前回の再生位置) |
 | Web UI の登録の欄に失敗の内容が残る | [lists.md](niconico/lists.md#api)・[server/behavior.md](server/behavior.md#一覧の取得) |
 | `/watch/` を直接開くと公式プレイヤーになる | [behavior.md](extension/behavior.md#直接開く) |
 | オーバーレイの上にページの要素が出る | [behavior.md](extension/behavior.md#オーバーレイ) |

@@ -14,6 +14,7 @@ import {
   isLogLevel,
   isLogsMaxCount,
   isLogsMaxDays,
+  isPositionSec,
   isRecord,
   isStaleDays,
   isView,
@@ -42,6 +43,12 @@ function listKey(c: Context): ListKey {
   const key: unknown = { type: c.req.param("type"), id: c.req.param("id") };
   if (!isListKey(key)) throw new HttpError(400, "種類と ID は mylist・series・user と数字");
   return key;
+}
+
+function videoIdParam(c: Context): string {
+  const videoId = c.req.param("videoId") ?? "";
+  if (!VIDEO_ID.test(videoId)) throw new HttpError(400, "動画 ID が違う");
+  return videoId;
 }
 
 async function readBody(c: Context): Promise<unknown> {
@@ -258,8 +265,7 @@ export function createApi(db: Db, fetcher: Fetcher, log: Logger, options: ApiOpt
   api.put(
     "/watched/:videoId",
     route((c) => {
-      const videoId = c.req.param("videoId") ?? "";
-      if (!VIDEO_ID.test(videoId)) throw new HttpError(400, "動画 ID が違う");
+      const videoId = videoIdParam(c);
       db.setWatched(account, videoId, Date.now());
       return c.body(null, 204);
     }),
@@ -268,8 +274,7 @@ export function createApi(db: Db, fetcher: Fetcher, log: Logger, options: ApiOpt
   api.delete(
     "/watched/:videoId",
     route((c) => {
-      const videoId = c.req.param("videoId") ?? "";
-      if (!VIDEO_ID.test(videoId)) throw new HttpError(400, "動画 ID が違う");
+      const videoId = videoIdParam(c);
       db.removeWatched(account, videoId);
       return c.body(null, 204);
     }),
@@ -307,6 +312,50 @@ export function createApi(db: Db, fetcher: Fetcher, log: Logger, options: ApiOpt
   api.get(
     "/views",
     route((c) => c.json(db.listViews(account, intQuery(c, "before", null), limitQuery(c, 100)))),
+  );
+
+  // 再生位置の記録。`at` はサーバーが受けた日時で、受けたボディの `at` は使わない。視聴済み・履歴と影響しない。
+  api.get(
+    "/positions",
+    route((c) => c.json({ count: db.countPositions(account) })),
+  );
+
+  api.delete(
+    "/positions",
+    route((c) => {
+      db.clearPositions(account);
+      return c.body(null, 204);
+    }),
+  );
+
+  api.get(
+    "/positions/:videoId",
+    route((c) => {
+      const videoId = videoIdParam(c);
+      const position = db.position(account, videoId);
+      if (position === null) throw new HttpError(404, "記録がない");
+      return c.json(position);
+    }),
+  );
+
+  api.put(
+    "/positions/:videoId",
+    route(async (c) => {
+      const videoId = videoIdParam(c);
+      const body = await readBody(c);
+      if (!isRecord(body) || !isPositionSec(body.sec)) throw new HttpError(400, "sec の形が違う");
+      db.setPosition(account, videoId, body.sec, Date.now());
+      return c.body(null, 204);
+    }),
+  );
+
+  api.delete(
+    "/positions/:videoId",
+    route((c) => {
+      const videoId = videoIdParam(c);
+      db.removePosition(account, videoId);
+      return c.body(null, 204);
+    }),
   );
 
   api.get(
@@ -400,8 +449,13 @@ export function createApi(db: Db, fetcher: Fetcher, log: Logger, options: ApiOpt
       if (!parsed.ok) throw new HttpError(400, parsed.error);
       const result = db.applyImport(account, parsed.data);
       for (const list of result.added) void fetcher.enqueue(list.type, list.id, true);
-      log.info(`取り込み 登録 ${result.subscriptions}・視聴済み ${result.watched}・履歴 ${result.views}`);
-      return c.json({ subscriptions: result.subscriptions, watched: result.watched, views: result.views });
+      log.info(`取り込み 登録 ${result.subscriptions}・視聴済み ${result.watched}・履歴 ${result.views}・再生位置 ${result.positions}`);
+      return c.json({
+        subscriptions: result.subscriptions,
+        watched: result.watched,
+        views: result.views,
+        positions: result.positions,
+      });
     }),
   );
 

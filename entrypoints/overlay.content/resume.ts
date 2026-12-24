@@ -1,4 +1,5 @@
-import { readResume, removeResume, writeResume } from '@/lib/resume';
+import type { Position } from '@/server/src/types';
+import { createResumeWriter } from '@/lib/resume';
 
 const WRITE_INTERVAL_MS = 5000;
 /** 再生していた時間の合計がこれに満たないうちは書かない */
@@ -7,24 +8,33 @@ const MIN_WATCHED_MS = 3000;
 const MAX_TICK_MS = 1000;
 
 /**
- * 前回の再生位置を `showMarker` に渡し、今回の位置を書く。
- * 再生中は 5 秒おき・一時停止・閉じる（`signal` の abort）・`pagehide` で書き、`ended` で消す。
+ * `record`（開くと同時に 1 回読む記録）の位置を `showMarker` に出し、今回の位置を同期サーバーに書く。
+ * 再生中は 5 秒おき・一時停止・閉じる（`signal` の abort）で書き、`pagehide` はほかの通信を待たずに送る。`ended` で消す。
  * 書く位置は最後の `timeupdate`・`seeked` の `currentTime`。abort のときの動画は、hls.js が外したあとで `currentTime` が 0。
  */
-export function mountResume(video: HTMLVideoElement, videoId: string, showMarker: (sec: number) => void, signal: AbortSignal) {
+export function mountResume(
+  video: HTMLVideoElement,
+  videoId: string,
+  record: Promise<Position | undefined>,
+  showMarker: (sec: number) => void,
+  signal: AbortSignal,
+) {
+  const writer = createResumeWriter(videoId);
   let watchedMs = 0;
   let lastTick: number | undefined;
   let lastWrite = 0;
   let ended = false;
   let position = 0;
 
+  /** 書く条件を満たしているか（終わりではなく、再生していた時間の合計が 3 秒以上） */
+  const writable = () => !ended && watchedMs >= MIN_WATCHED_MS;
   const write = () => {
-    if (ended || watchedMs < MIN_WATCHED_MS) return;
+    if (!writable()) return;
     lastWrite = performance.now();
-    writeResume(videoId, position);
+    writer.write(position);
   };
 
-  readResume(videoId).then((entry) => entry && !signal.aborted && showMarker(entry.sec));
+  record.then((entry) => entry && !signal.aborted && showMarker(entry.sec));
 
   const on = (type: keyof HTMLMediaElementEventMap, listener: () => void) => video.addEventListener(type, listener, { signal });
   on('seeked', () => (position = video.currentTime));
@@ -43,8 +53,8 @@ export function mountResume(video: HTMLVideoElement, videoId: string, showMarker
   on('pause', write);
   on('ended', () => {
     ended = true;
-    removeResume(videoId);
+    writer.remove();
   });
-  window.addEventListener('pagehide', write, { signal });
+  window.addEventListener('pagehide', () => writable() && writer.writeNow(position), { signal });
   signal.addEventListener('abort', write, { once: true });
 }

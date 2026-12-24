@@ -40,10 +40,10 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | コメント | `lib/comment/raster.ts`・`webgl-renderer.ts` | ビットマップ化と WebGL2 での描画 |
 | コメント | `lib/comment/ng.ts`・`heatmap.ts` | 共有 NG レベル、盛り上がりの振り分け |
 | 共通 | `lib/settings.ts` | `storage.local` の設定と `bindSetting` |
-| 共通 | `lib/resume.ts` | 前回の再生位置の記録（読み書き、1,000 件の上限、すべて消す）と、開いたときの再生の位置（URL の `from`・設定・記録から決める） |
+| 共通 | `lib/resume.ts` | 前回の再生位置の記録（同期サーバーでの読み書き、書き込みと削除を順に送る、件数、すべて消す）と、開いたときの再生の位置（URL の `from`・設定・記録から決める） |
 | 未視聴リスト | `lib/sync/target.ts` | 一覧のページの URL から登録の種類と ID を取る |
 | 未視聴リスト | `lib/sync/client.ts` | 同期サーバーの API の呼び出し（service worker への `sendMessage`、型は `server/src/types.ts`） |
-| 共通 | `entrypoints/background.ts` | 要求の書き換えの規則の登録、同期サーバーへの通信の中継 |
+| 共通 | `entrypoints/background.ts` | 要求の書き換えの規則の登録、同期サーバーへの通信の中継、使わない `local:resume` の削除 |
 | API | `lib/nico/request-rules.ts` | watch ページへの要求の書き換えの規則 |
 | 未視聴リスト | `lib/sync/relay.ts` | 中継の要求と応答の型 |
 | 未視聴リスト | `lib/sync/views.ts` | 履歴の送信と、`local:pendingViews` への溜め・送り直し |
@@ -85,7 +85,7 @@ watch ページへの要求を書き換える declarativeNetRequest の規則 3 
 
 1. `index.ts` がリンクのクリック（または直接開いたパス）から動画 ID と URL の `from` を得て、`createShadowRootUi` でオーバーレイを作る。オーバーレイごとに `AbortController` を 1 つ作る。
 1. `controls.ts` の `mountPlayerUi` が各モジュールを組み立て、`player.ts` が `WatchContext.load(videoId)`（watch ページの取得）を始める。この `Promise<WatchContext>` を各モジュールが受け取る。lazy の応答（投稿者・シリーズ）は `WatchData.ownerAndSeries` の `Promise` で持ち、「動画の詳細」といいね！の欄だけが待つ。
-1. `player.ts`: 視聴イベントの `start` → `access-rights/hls` → hls.js で再生。開始の位置は URL の `from`・`local:resumeStart`・前回の再生位置の記録から決める。
+1. `player.ts`: 視聴イベントの `start` → `access-rights/hls` → hls.js で再生。開始の位置は URL の `from`・`local:resumeStart`・前回の再生位置の記録から決める。記録は watch ページの取得と並行して 1 回だけ読み、`player.ts` と `resume.ts` が同じ `Promise` を受け取る。
 1. `comments.ts`: コメントの表示と共有 NG レベルの設定を読んだあと、`/v1/threads` を取得する。取得したスレッドを次に渡す。
     - 共有 NG レベルで絞ったスレッド → コメント一覧（`comment-list.ts`）、`toSpec` → `layoutComments` → `CommentTimeline` → WebGL の描画器。
     - 絞る前のスレッドと `voltageZone.heatmap` → シークバー（`heatmap.ts`）。
@@ -115,8 +115,7 @@ watch ページへの要求を書き換える declarativeNetRequest の規則 3 
 - 設定は `storage.local`（WXT の `storage.defineItem`）。キーの一覧は [behavior.md](behavior.md#storagelocal-のキー)。
 - `bindSetting(setting, apply, signal)` は保存された値を `apply` に渡し、以後の変更（ほかのタブと同じタブ）にも追従する。`signal` の abort で追従をやめる。
 - `local:player`（音量・ミュート・再生速度・画質）は開いたときに読み、変えたら保存する。ほかのタブでの変更には追従しない。
-- `local:resume`（前回の再生位置）は全動画の記録を 1 つの値に持つ。開いたときに読み、書くたびに読み直して書き換える。
-- `local:pendingViews`（送れなかった履歴）は `local:resume` と同じく、書くたびに読み直して書き換える。`thumbnailUrl` のない要素も、そのまま送る。
+- `local:pendingViews`（送れなかった履歴）は全体の配列を 1 つの値に持ち、書くたびに読み直して書き換える。`thumbnailUrl` のない要素も、そのまま送る。
 
 ## ログ
 

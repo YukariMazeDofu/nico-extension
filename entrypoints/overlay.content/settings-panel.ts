@@ -1,5 +1,5 @@
 import type { WatchContext } from '@/lib/nico/session';
-import { clearResume, RESUME_LIMIT, resumeRecords } from '@/lib/resume';
+import { clearResume, resumeCount } from '@/lib/resume';
 import {
   bindSetting,
   type NgScoreLevel,
@@ -45,12 +45,24 @@ function segmentedSetting<T>(title: string, hint: string, choices: Choice<T>[], 
   return section;
 }
 
-/** 前回の再生位置の、開いたときの位置・件数・「すべて消す」 */
-function resumeSetting(onCleared: () => void, signal: AbortSignal): HTMLElement {
+/** 前回の再生位置の、開いたときの位置・件数・「すべて消す」。`refresh` は件数を読み直す */
+function resumeSetting(onCleared: () => void, signal: AbortSignal): { element: HTMLElement; refresh: () => void } {
   const section = el('section', 'setting');
-  const count = el('span', 'setting-value');
+  const count = el('span', 'setting-value', '—');
   const clear = textButton('setting-button', 'すべて消す');
-  clear.addEventListener('click', () => clearResume().then(onCleared));
+  clear.disabled = true;
+  const refresh = () =>
+    resumeCount().then((n) => {
+      count.textContent = n === undefined ? '—' : `${formatCount(n)} 件`;
+      clear.disabled = n === undefined;
+    });
+  clear.addEventListener('click', () => {
+    clear.disabled = true;
+    clearResume().then((cleared) => {
+      if (cleared) onCleared();
+      refresh();
+    });
+  });
   const start = el('div', 'setting-row');
   start.append('開いたとき', segmented('segmented resume-start', '開いたとき', RESUME_STARTS, resumeStartSetting, signal));
   const row = el('div', 'setting-row');
@@ -62,11 +74,10 @@ function resumeSetting(onCleared: () => void, signal: AbortSignal): HTMLElement 
     el(
       'p',
       'setting-hint',
-      `前回止めた位置をシークバーに ▲ で示します。「前回の位置から」では、開いたときにその位置から再生します。新しいものから ${formatCount(RESUME_LIMIT)} 件を残します。`,
+      '前回止めた位置をシークバーに ▲ で示します。「前回の位置から」では、開いたときにその位置から再生します。記録は同期サーバーで端末どうしが共有し、新しいものから 1,000 件を残します。',
     ),
   );
-  bindSetting(resumeRecords, (records) => (count.textContent = `${formatCount(Object.keys(records).length)} 件`), signal);
-  return section;
+  return { element: section, refresh };
 }
 
 /** 同期サーバーの URL・「接続を確かめる」・溜めている履歴の件数 */
@@ -104,8 +115,12 @@ function syncServerSection(signal: AbortSignal): HTMLElement {
   return section;
 }
 
-/** 右パネルの「設定」タブ。共有 NG レベル、シークバーの盛り上がりの表示・強調、前回の再生位置の消去、同期サーバー。 */
-export function mountSettingsPanel(context: Promise<WatchContext>, onResumeCleared: () => void, signal: AbortSignal): HTMLElement {
+/** 右パネルの「設定」タブ。共有 NG レベル、シークバーの盛り上がりの表示・強調、前回の再生位置、同期サーバー。 */
+export function mountSettingsPanel(
+  context: Promise<WatchContext>,
+  onResumeCleared: () => void,
+  signal: AbortSignal,
+): { element: HTMLElement; refresh: () => void } {
   const root = el('div', 'settings');
   const ng = segmentedSetting(
     '共有 NG レベル',
@@ -128,10 +143,11 @@ export function mountSettingsPanel(context: Promise<WatchContext>, onResumeClear
     rangeSetting('強調', { min: GAMMA_MIN, max: GAMMA_MAX, step: GAMMA_STEP }, seekHeatmapGammaSetting, signal),
     el('p', 'setting-hint', '強調を上げるほど、コメントが特に多い区間だけが赤くなります。1 では値に比例します。'),
   );
-  root.append(ng, heatmap, resumeSetting(onResumeCleared, signal), syncServerSection(signal));
+  const resume = resumeSetting(onResumeCleared, signal);
+  root.append(ng, heatmap, resume.element, syncServerSection(signal));
   context.then(
     (ctx) => (disabled.hidden = !ctx.data.ngScoreDisabled),
     () => {},
   );
-  return root;
+  return { element: root, refresh: resume.refresh };
 }

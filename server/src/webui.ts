@@ -333,7 +333,7 @@ function settingsPage(): PageOptions {
 
     <section class="card setsection">
       <h2>書き出す</h2>
-      <p>設定・登録・視聴済み・履歴を JSON のファイルに書き出します。</p>
+      <p>設定・登録・視聴済み・履歴・再生位置を JSON のファイルに書き出します。</p>
       <a class="btn-big" href="/api/export" download>${iconDownload}書き出す</a>
     </section>
 
@@ -347,12 +347,12 @@ function settingsPage(): PageOptions {
 
     <section class="card setsection">
       <h2>すべて消す</h2>
-      <p>登録・視聴済み・履歴をすべて消して、最初の状態に戻します。</p>
+      <p>登録・視聴済み・履歴・再生位置をすべて消して、最初の状態に戻します。</p>
       <button type="button" class="btn-danger-outline" id="wipe-btn">すべて消す</button>
     </section>`,
     dialogs: html`<dialog id="wipe" aria-labelledby="wipe-title">
       <h2 id="wipe-title">すべて消しますか？</h2>
-      <p>登録・視聴済み・履歴をすべて消します。元に戻せません。</p>
+      <p>登録・視聴済み・履歴・再生位置をすべて消します。元に戻せません。</p>
       <a class="btn-outline" href="/api/export" download style="align-self: flex-start">${iconDownload}先に書き出す</a>
       <form method="dialog">
         <div class="dlg-actions">
