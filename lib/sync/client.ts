@@ -1,5 +1,5 @@
 import { syncServerSetting } from '@/lib/settings';
-import type { Subscription, View } from '@/server/src/types';
+import type { Position, Subscription, View } from '@/server/src/types';
 import type { RelayResponse } from './relay';
 import type { SyncTarget } from './target';
 
@@ -67,4 +67,32 @@ export async function checkConnection(): Promise<number> {
 /** 履歴を足す */
 export async function postViews(views: View[]): Promise<void> {
   await syncRequest('POST', '/api/views', [204], views);
+}
+
+const posPath = (videoId: string) => `/api/positions/${videoId}`;
+
+/** 再生位置の記録 1 つ。ない（404）は `undefined` */
+export async function getPosition(videoId: string): Promise<Position | undefined> {
+  const res = await syncRequest('GET', posPath(videoId), [200, 404]);
+  return res.status === 404 ? undefined : (res.body as Position);
+}
+
+/** 再生位置を書く（秒） */
+export async function putPosition(videoId: string, sec: number): Promise<void> {
+  await syncRequest('PUT', posPath(videoId), [204], { sec });
+}
+
+/** 再生位置の記録を 1 つ消す */
+export async function deletePosition(videoId: string): Promise<void> {
+  await syncRequest('DELETE', posPath(videoId), [204]);
+}
+
+/** 再生位置の記録の件数 */
+export async function countPositions(): Promise<number> {
+  return ((await syncRequest('GET', '/api/positions', [200])).body as { count: number }).count;
+}
+
+/** 再生位置の記録をすべて消す */
+export async function clearPositions(): Promise<void> {
+  await syncRequest('DELETE', '/api/positions', [204]);
 }

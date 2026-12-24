@@ -1,5 +1,6 @@
 import { log } from '@/lib/log';
 import type { WatchContext } from '@/lib/nico/session';
+import { readResume } from '@/lib/resume';
 import { bindSetting, layoutSettings } from '@/lib/settings';
 import { mountCommentList } from './comment-list';
 import { mountComments } from './comments';
@@ -100,10 +101,13 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     osdTimer = setTimeout(() => osd.classList.remove('visible'), OSD_MS);
   };
 
+  // 前回の再生位置の記録は動画を開くと同時に 1 回だけ読み、`player` と `mountResume` が同じ `Promise` を受け取る
+  const record = readResume(videoId);
   const player = createPlayer(
     video,
     videoId,
     from,
+    record,
     {
       onQualityChange: () => renderQuality(),
       onError(msg) {
@@ -112,7 +116,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     },
     signal,
   );
-  mountResume(video, videoId, seekBar.setResume, signal);
+  mountResume(video, videoId, record, seekBar.setResume, signal);
   const commentList = mountCommentList(
     video,
     player.context,
@@ -123,6 +127,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     signal,
   );
   const details = el('div', 'details');
+  const settingsPanel = mountSettingsPanel(player.context, () => seekBar.setResume(null), signal);
   const panel = mountPanel(
     [
       { id: 'details', label: '動画の詳細', element: details },
@@ -133,7 +138,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
         tool: commentList.followToggle,
         onSelect: commentList.setActive,
       },
-      { id: 'settings', label: '設定', element: mountSettingsPanel(player.context, () => seekBar.setResume(null), signal) },
+      { id: 'settings', label: '設定', element: settingsPanel.element, onSelect: (s) => s && settingsPanel.refresh() },
     ],
     mountLikeBox(player.context, { notify: showOsd }),
   );

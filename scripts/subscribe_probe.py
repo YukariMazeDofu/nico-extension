@@ -8,17 +8,15 @@
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/subscribe_probe.py .output/chrome-mv3 sm9"""
 import argparse
 import asyncio
-import inspect
 import shutil
 import sqlite3
 import sys
 import tempfile
-import time
 
 from playwright.async_api import Error as PlaywrightError
 
-from probe_common import launch
-from server_common import Server, check, finish
+from probe_common import click_injected_link, launch
+from server_common import Server, await_until, check, finish, set_storage, worker_eval
 
 SERIES = "https://www.nicovideo.jp/user/73/series/153335"
 MYLIST = "https://www.nicovideo.jp/user/73/mylist/2973737"
@@ -26,36 +24,6 @@ USER_VIDEO = "https://www.nicovideo.jp/user/73/video"
 LINK_VIDEO = "sm27201969"
 PENDING_VIDEO = "sm46871555"
 HOST = "nico-ext-subscribe"
-
-
-async def await_until(fn, timeout: float, interval: float = 0.3):
-    """同期・非同期の `fn` を真になるまで繰り返す。"""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        r = fn()
-        if inspect.isawaitable(r):
-            r = await r
-        if r:
-            return r
-        await asyncio.sleep(interval)
-    return None
-
-
-async def worker_eval(ctx, expression: str, arg, timeout: float = 30):
-    """拡張の service worker で `expression` を `arg` で評価し、`(True, 結果)` を返す。
-    service worker が見つかるまで繰り返す。見つからないまま終われば `None`。"""
-
-    async def once():
-        for w in ctx.service_workers:
-            if not w.url.startswith("chrome-extension://"):
-                continue
-            try:
-                return True, await w.evaluate(expression, arg)
-            except Exception:
-                continue
-        return None
-
-    return await await_until(once, timeout)
 
 
 async def storage_get(ctx, key: str, timeout: float = 30):
@@ -66,25 +34,7 @@ async def storage_get(ctx, key: str, timeout: float = 30):
 
 async def open_video_link(page, video_id: str) -> None:
     """リンクを差し込んでクリックしてオーバーレイを開く。"""
-    await page.evaluate(
-        """(id) => {
-            document.getElementById('probe-link')?.remove();
-            const a = document.createElement('a');
-            a.id = 'probe-link';
-            a.href = `https://www.nicovideo.jp/watch/${id}`;
-            a.textContent = 'probe';
-            a.style.cssText = 'position:fixed;top:200px;left:0;z-index:2147483646;background:#fff;color:#000;padding:4px';
-            document.body.append(a);
-        }""",
-        video_id,
-    )
-    await page.click("#probe-link")
-
-
-async def set_storage(ctx, key: str, value) -> None:
-    """拡張の `chrome.storage.local` に書く。"""
-    if not await worker_eval(ctx, "([k, v]) => chrome.storage.local.set({ [k]: v })", [key, value]):
-        raise RuntimeError("service worker not found")
+    await click_injected_link(page, f"https://www.nicovideo.jp/watch/{video_id}")
 
 
 def view_of(views, video_id: str):

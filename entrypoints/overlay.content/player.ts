@@ -8,6 +8,7 @@ import { type DomandVariant, fetchHlsContentUrl, WATCH_API_V3 } from '@/lib/nico
 import { startPositionOf } from '@/lib/resume';
 import { type PlayerSettings, playerSettings } from '@/lib/settings';
 import { reportView } from '@/lib/sync/views';
+import type { Position } from '@/server/src/types';
 import { tryPlay } from './dom';
 
 const workerPath = URL.createObjectURL(new Blob([hlsWorkerSource], { type: 'text/javascript' }));
@@ -49,11 +50,12 @@ function levelForHeight(qualities: Quality[], maxHeight: number): number {
 }
 
 /** `signal` の abort でハートビートの `end` を送り、hls.js を止める。 */
-/** `from` は URL の再生位置（秒）。 */
+/** `from` は URL の再生位置（秒）。`record` は前回の再生位置の記録（watch ページの取得と並行して読む、失敗しない `Promise`）。 */
 export function createPlayer(
   video: HTMLVideoElement,
   videoId: string,
   from: number | undefined,
+  record: Promise<Position | undefined>,
   hooks: PlayerHooks,
   signal: AbortSignal,
 ): Player {
@@ -165,7 +167,7 @@ export function createPlayer(
     const url = await fetchHlsContentUrl(ctx.data);
     if (signal.aborted) return;
     log.debug('content url acquired');
-    attach(url, await startPositionOf(videoId, from, ctx.data.duration));
+    attach(url, await startPositionOf(record, from, ctx.data.duration));
     await tryPlay(video);
   })().catch((e) => {
     log.error(`load failed: ${e}`);

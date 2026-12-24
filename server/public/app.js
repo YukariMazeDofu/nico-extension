@@ -1257,7 +1257,7 @@ function createSettings() {
     try {
       const counts = await jsend("POST", "/api/import", JSON.parse(await file.text()));
       importMsg.className = "okmsg";
-      importMsg.textContent = `登録 ${counts.subscriptions}・視聴済み ${counts.watched}・履歴 ${counts.views} 件を取り込みました`;
+      importMsg.textContent = `登録 ${counts.subscriptions}・視聴済み ${counts.watched}・履歴 ${counts.views}・再生位置 ${counts.positions} 件を取り込みました`;
     } catch {
       importMsg.className = "errbox";
       importMsg.textContent = "読み込めないファイルです";

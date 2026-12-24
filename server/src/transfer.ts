@@ -1,5 +1,5 @@
 // 通信で受け取る値の検査と、ファイルの形・共有する値の定義。
-import type { ExportData, ListKey, LogLevel, View, ViewSource } from "./types.ts";
+import type { ExportData, ListKey, LogLevel, Position, View, ViewSource } from "./types.ts";
 
 export const LIST_TYPES: readonly string[] = ["mylist", "series", "user"];
 export const INTERVALS: readonly number[] = [3600, 10800, 21600, 43200, 86400, 604800];
@@ -81,6 +81,22 @@ export function toView(value: ViewInput): View {
   };
 }
 
+// 再生位置の `sec`（0 以上の整数）。
+export function isPositionSec(value: unknown): value is number {
+  return isInteger(value) && value >= 0;
+}
+
+// 再生位置の記録 1 件。
+function isPosition(value: unknown): value is Position {
+  return (
+    isRecord(value) &&
+    typeof value.videoId === "string" &&
+    VIDEO_ID.test(value.videoId) &&
+    isPositionSec(value.sec) &&
+    isInteger(value.at)
+  );
+}
+
 // 設定の取得の間隔の既定。
 export function isDefaultInterval(value: unknown): value is number {
   return typeof value === "number" && INTERVALS.includes(value);
@@ -148,5 +164,15 @@ export function parseExportData(raw: unknown, minIntervalSec: number): ParseResu
     views.push(toView(item));
   }
 
-  return { ok: true, data: { ...(raw as unknown as ExportData), views } };
+  // `positions` を持たないファイルもあり、その場合は空として扱う。
+  const positions: Position[] = [];
+  if ("positions" in raw) {
+    if (!Array.isArray(raw.positions)) return fail("positions が配列でない");
+    for (const item of raw.positions) {
+      if (!isPosition(item)) return fail("positions の項目の形が違う");
+      positions.push(item);
+    }
+  }
+
+  return { ok: true, data: { ...(raw as unknown as ExportData), views, positions } };
 }

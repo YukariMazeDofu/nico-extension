@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""同期サーバーの核を HTTP で確かめる（登録・一覧の取得・視聴済みと履歴・ログ・設定・書き出しと取り込み・API）。
+"""同期サーバーの核を HTTP で確かめる（登録・一覧の取得・視聴済みと履歴・再生位置の記録・ログ・設定・書き出しと取り込み・API）。
 一時ディレクトリの DB で `pnpm dev` のサーバーを起動する（`--url` を渡したときは起動せずにその URL を使い、
 サーバーのログと DB に触れる確かめ方は skip にする）。サーバーへの通信は環境変数 `HTTPS_PROXY` があってもプロキシを通さない。
 usage: uv run --with-requirements scripts/requirements.txt scripts/server_probe.py [--url <URL>]"""
@@ -249,6 +249,64 @@ def main() -> None:
         status, _ = api.json("PATCH", "/api/settings", body={"viewsMaxCount": 1000})
         check("「履歴に残す件数」を 1,000 に戻せる", status == 200)
 
+        # --- 再生位置の記録 ---
+        bad = [
+            api.json("PUT", "/api/positions/probe_video", body={"sec": -1})[0],
+            api.json("PUT", "/api/positions/probe_video", body={"sec": 1.5})[0],
+            api.json("PUT", "/api/positions/probe_video", body={"sec": "x"})[0],
+            api.json("PUT", "/api/positions/probe_video", body={})[0],
+            api.json("PUT", "/api/positions/x-y", body={"sec": 10})[0],
+        ]
+        check("再生位置の誤った動画 ID と sec は 400", bad == [400] * 5, f"({bad})")
+        status, _ = api.json("PUT", f"/api/positions/{v0}", body={"sec": 10, "at": 1})
+        first = api.json("GET", f"/api/positions/{v0}")[1]
+        status, _ = api.json("PUT", f"/api/positions/{v0}", body={"sec": 20})
+        rewrote = api.json("GET", f"/api/positions/{v0}")[1]
+        check(
+            "書いた位置が GET で返り、書き直すと新しい位置になる（at はサーバーの時刻）",
+            status == 204 and set(first) == {"videoId", "sec", "at"} and first["videoId"] == v0
+            and first["sec"] == 10 and isinstance(first["at"], int) and first["at"] > 1_000_000_000_000
+            and rewrote["sec"] == 20,
+            f"({first} -> {rewrote})",
+        )
+        del1 = api.json("DELETE", f"/api/positions/{v0}")[0]
+        del2 = api.json("DELETE", f"/api/positions/{v0}")[0]
+        check(
+            "消すと GET は 404（記録がなくても DELETE は 204）",
+            del1 == 204 and del2 == 204 and api.json("GET", f"/api/positions/{v0}")[0] == 404,
+        )
+        status, count_body = api.json("GET", "/api/positions")
+        check("GET /api/positions は件数", status == 200 and count_body == {"count": 0}, f"({count_body})")
+
+        api.json("PUT", "/api/positions/probe_position_000", body={"sec": 1})
+        time.sleep(0.05)
+        for i in range(1, 1001):
+            api.call("PUT", f"/api/positions/probe_position_{i:03d}", body={"sec": 1})
+        status, count_body = api.json("GET", "/api/positions")
+        oldest = api.json("GET", "/api/positions/probe_position_000")[0]
+        check(
+            "1,001 件を書くと 1,000 件になり、最も古い記録が消える",
+            status == 200 and count_body["count"] == 1000 and oldest == 404,
+            f"({count_body['count']} 件)",
+        )
+        status, _ = api.json("DELETE", "/api/positions")
+        count_body = api.json("GET", "/api/positions")[1]
+        check("DELETE /api/positions で件数が 0", status == 204 and count_body == {"count": 0}, f"({count_body})")
+
+        for video_id, sec in ((v0, 60), (v1, 90), (v2, 180)):
+            api.json("PUT", f"/api/positions/{video_id}", body={"sec": sec})
+        watched_now = len(api.json("GET", "/api/subscriptions/series/153335/videos?state=watched")[1])
+        views_now = len(api.json("GET", "/api/views?limit=1000")[1])
+        unw_now = sub_get(api, "series", "153335")["unwatchedCount"]
+        api.json("PUT", f"/api/positions/{v0}", body={"sec": 30})
+        check(
+            "位置を書いても視聴済みと履歴が変わらない",
+            len(api.json("GET", "/api/subscriptions/series/153335/videos?state=watched")[1]) == watched_now
+            and len(api.json("GET", "/api/views?limit=1000")[1]) == views_now
+            and sub_get(api, "series", "153335")["unwatchedCount"] == unw_now
+            and api.json("GET", "/api/positions")[1] == {"count": 3},
+        )
+
         # --- 一覧の取得 ---
         series = api.json("PATCH", "/api/subscriptions/series/153335", body={"intervalSec": 5})[1]
         bad0 = api.json("PATCH", "/api/subscriptions/series/153335", body={"intervalSec": 0})[0]
@@ -483,7 +541,8 @@ def main() -> None:
         check(
             "書き出しの形・ファイル名・ダウンロード指示",
             status == 200 and filename_ok and exported["format"] == "nico-list" and exported["version"] == 1
-            and exported["settings"] == settings_before and len(exported["subscriptions"]) == 4,
+            and exported["settings"] == settings_before and len(exported["subscriptions"]) == 4
+            and len(exported["positions"]) == 3,
         )
         api.json("DELETE", "/api/data")
         empty_subs = api.json("GET", "/api/subscriptions")[1]
@@ -493,7 +552,8 @@ def main() -> None:
             "すべて消すと空で設定は既定",
             empty_subs == [] and empty_views == []
             and empty_settings == {"defaultIntervalSec": 3600, "staleDays": 180, "viewsMaxCount": 1000, "viewsMaxDays": 7}
-            and api.json("GET", "/api/unwatched")[1] == [],
+            and api.json("GET", "/api/unwatched")[1] == []
+            and api.json("GET", "/api/positions")[1] == {"count": 0},
         )
         check(
             "すべて消してもログは残り、書き出しにログを含めない",
@@ -503,7 +563,8 @@ def main() -> None:
         check(
             "取り込みの件数",
             status == 200 and counts["subscriptions"] == len(exported["subscriptions"])
-            and counts["watched"] == len(exported["watched"]) and counts["views"] == len(exported["views"]),
+            and counts["watched"] == len(exported["watched"]) and counts["views"] == len(exported["views"])
+            and counts["positions"] == len(exported["positions"]),
             f"({counts})",
         )
         imported_subs = {(s["type"], s["id"]): s for s in api.json("GET", "/api/subscriptions")[1]}
@@ -518,6 +579,10 @@ def main() -> None:
             api.json("GET", "/api/settings")[1] == exported["settings"] and fields_ok
             and views_now == sorted(json.dumps(v, sort_keys=True) for v in exported["views"]),
         )
+        positions_ok = api.json("GET", "/api/positions")[1] == {"count": len(exported["positions"])} and all(
+            api.json("GET", f"/api/positions/{p['videoId']}")[1] == p for p in exported["positions"]
+        )
+        check("取り込み後に再生位置の記録が一致", positions_ok, f"({exported['positions']})")
         def all_fetched():
             subs = subs_of(api)
             return all(
@@ -536,7 +601,7 @@ def main() -> None:
         )
         check(
             "同じファイルを 2 回取り込んでも件数が変わらない",
-            status == 200 and again == {"subscriptions": 0, "watched": 0, "views": 0}
+            status == 200 and again == {"subscriptions": 0, "watched": 0, "views": 0, "positions": 0}
             and counts_after == (len(exported["subscriptions"]), len(exported["views"])),
             f"({again})",
         )
@@ -562,6 +627,19 @@ def main() -> None:
             status == 200 and api.json("GET", "/api/settings")[1] == settings_now,
             f"({status} {counts})",
         )
+
+        p0 = exported["positions"][0]
+        older = dict(exported, positions=[{**p0, "sec": 1, "at": p0["at"] - 86_400_000}])
+        status, counts = api.json("POST", "/api/import", body=older)
+        check(
+            "今より古い再生位置の記録を取り込んでも今の値が残る",
+            status == 200 and counts["positions"] == 0
+            and api.json("GET", f"/api/positions/{p0['videoId']}")[1] == p0,
+            f"({status} {counts})",
+        )
+        no_positions = {k: v for k, v in exported.items() if k != "positions"}
+        status, counts = api.json("POST", "/api/import", body=no_positions)
+        check("positions のないファイルを取り込める", status == 200 and counts["positions"] == 0, f"({status} {counts})")
 
         # --- 一覧の API の形 ---
         groups = api.json("GET", "/api/unwatched?order=old")[1]

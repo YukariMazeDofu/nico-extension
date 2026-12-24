@@ -145,7 +145,7 @@
 | 開いた動画のリンクが訪問済みの見た目にならない | [web-ui.md](niconico/web-ui.md#訪問済みの見た目) |
 | 一覧のページに登録ボタンが出ない | [lists.md](niconico/lists.md#ページ) |
 | 登録ボタンが「同期サーバーに接続できません」 | [behavior.md](extension/behavior.md#同期サーバーの設定) |
-| 前回の再生位置の印が出ない、設定タブの記録の件数が「—」 | [behavior.md](extension/behavior.md#前回の再生位置未実装) |
+| 前回の再生位置の印が出ない、設定タブの記録の件数が「—」 | [behavior.md](extension/behavior.md#前回の再生位置) |
 | Web UI の登録の欄に失敗の内容が残る | [lists.md](niconico/lists.md#api)・[server/behavior.md](server/behavior.md#一覧の取得) |
 | `/watch/` を直接開くと公式プレイヤーになる | [behavior.md](extension/behavior.md#直接開く) |
 | オーバーレイの上にページの要素が出る | [behavior.md](extension/behavior.md#オーバーレイ) |

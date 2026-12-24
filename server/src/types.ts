@@ -65,6 +65,12 @@ export interface View {
   source: ViewSource;
 }
 
+export interface Position {
+  videoId: string;
+  sec: number;
+  at: number;
+}
+
 export interface Settings {
   defaultIntervalSec: number;
   staleDays: number;
@@ -116,4 +122,5 @@ export interface ExportData {
   subscriptions: ExportSubscription[];
   watched: ExportWatched[];
   views: View[];
+  positions: Position[];
 }
