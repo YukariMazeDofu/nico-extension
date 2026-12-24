@@ -23,7 +23,7 @@
 | ファイル | 役割 |
 | --- | --- |
 | `server/src/main.ts` | 起動。環境変数を読み、DB を開き、HTTP と定期取得を始める |
-| `server/src/types.ts` | API の型（`Subscription`・`Video`・`UnwatchedGroup`・`View`・`Settings`・`ExportData`・`LogEntry`・`LogSettings`）。拡張の `lib/sync/` も import する |
+| `server/src/types.ts` | API の型（`Subscription`・`Video`・`UnwatchedGroup`・`View`・`Position`・`Settings`・`ExportData`・`LogEntry`・`LogSettings`）。拡張の `lib/sync/` も import する |
 | `server/src/db.ts` | スキーマの作成と読み書き。prepared statement は起動時に 1 回だけ作る |
 | `server/src/nico.ts` | [一覧の API](../niconico/lists.md#api) の呼び出しと、動画の形の変換 |
 | `server/src/account.ts` | 通信からアカウントを決める（常に `default`） |
@@ -39,7 +39,7 @@
 
 ## DB
 
-一覧・一覧の動画・動画の情報はアカウントどうしで共有し、登録・視聴済み・履歴・設定はアカウントごとに持つ。ログとログの設定はサーバーに 1 つ持つ。アカウントごとの表は `account_id` を主キーの先頭に置く。
+一覧・一覧の動画・動画の情報はアカウントどうしで共有し、登録・視聴済み・履歴・再生位置の記録・設定はアカウントごとに持つ。ログとログの設定はサーバーに 1 つ持つ。アカウントごとの表は `account_id` を主キーの先頭に置く。
 
 | 表 | 列 | 持ち主 |
 | --- | --- | --- |
@@ -48,6 +48,7 @@
 | `subscriptions` | `account_id`・`type`・`list_id`（主キーの組）・`include_existing`・`enabled`・`interval_sec`（`NULL` は既定）・`created_at`・`baseline_at`（最初の取得が終わった日時） | アカウント |
 | `watched` | `account_id`・`video_id`（主キーの組）・`at` | アカウント |
 | `views` | `account_id`・`video_id`・`at`（主キーの組）・`title`・`thumbnail_url`・`source` | アカウント |
+| `positions` | `account_id`・`video_id`（主キーの組）・`sec`・`at` | アカウント |
 | `lists` | `type`・`id`（主キーの組）・`name`・`thumbnail_url`・`owner_id`・`owner_name`・`owner_icon_url`・`fetched_at`・`next_fetch_at`・`latest_item_at`・`error_status`・`error_code`・`error_at` | 共有 |
 | `list_items` | `type`・`list_id`・`video_id`（主キーの組）・`position`・`added_at`・`first_seen_at` | 共有 |
 | `videos` | `id`（主キー）・`title`・`duration`・`registered_at`・`thumbnail_url`・`updated_at` | 共有 |
@@ -58,13 +59,14 @@
 - 起動時に `accounts` と `settings` に `default` の行を、`server_settings` に `id = 1` の行を作る。
 - 既存の動画は、`list_items.first_seen_at` が `subscriptions.baseline_at` 以前のもの。
 - `lists.next_fetch_at` は、取得のたびと、登録の追加・削除・新着チェック・間隔・既定の間隔を変えたときに計算し直す。新着チェックがオンの登録がなければ `NULL`。
-- 索引は `subscriptions(type, list_id)`・`list_items(video_id)`・`lists(next_fetch_at)`・`views(account_id, at)`・`logs(at)`。
+- 索引は `subscriptions(type, list_id)`・`list_items(video_id)`・`lists(next_fetch_at)`・`views(account_id, at)`・`positions(account_id, at)`・`logs(at)`。
 - 開いたときに `journal_mode=WAL`・`synchronous=NORMAL`・`temp_store=MEMORY`・`busy_timeout=5000`・`foreign_keys=ON` にする。一時ファイルは作らず、書くのは `DB_PATH` と同じディレクトリ（`-wal`・`-shm`）だけ。
 - 一覧の取得の結果は、一覧 1 つにつき 1 つのトランザクションで書く。
 - スキーマの版を `PRAGMA user_version` に持ち、起動時に足りない版の変更を順に当てる。
 - 版 2 は、`lists` の `thumbnail_url`・`owner_id`・`owner_name`・`owner_icon_url` と `views` の `thumbnail_url` を `ALTER TABLE` で足す（どれも `NULL` を許す）。
 - 版 3 は、`settings` の `views_max_count`（`DEFAULT 1000`）と `views_max_days`（`DEFAULT 7`）を `ALTER TABLE` で足す。`NULL` は無制限。
 - 版 4 は、`logs` と `server_settings`、`logs(at)` の索引を作る。
+- 版 5 は、`positions` と `positions(account_id, at)` の索引を作る。
 - `views.thumbnail_url` が `NULL` の履歴は、`videos.thumbnail_url` を返す。
 
 ## 環境変数
@@ -127,7 +129,7 @@ mise exec -- pnpm dev       # node src/main.ts（DB_PATH を一時ディレク�
 
 | プローブ | 確かめること |
 | --- | --- |
-| `scripts/server_probe.py [--url <URL>]` | 一時ディレクトリの DB で `pnpm dev` のサーバーを起動し（`--url` を渡したときは起動せずにその URL を使う）、[登録](behavior.md#登録)・[一覧の取得](behavior.md#一覧の取得)・[視聴済みと履歴](behavior.md#視聴済みと履歴)・[書き出しと取り込み](behavior.md#書き出しと取り込み)・[API](behavior.md#api) の確かめ方 |
+| `scripts/server_probe.py [--url <URL>]` | 一時ディレクトリの DB で `pnpm dev` のサーバーを起動し（`--url` を渡したときは起動せずにその URL を使う）、[登録](behavior.md#登録)・[一覧の取得](behavior.md#一覧の取得)・[視聴済みと履歴](behavior.md#視聴済みと履歴)・[再生位置の記録](behavior.md#再生位置の記録未実装)・[書き出しと取り込み](behavior.md#書き出しと取り込み)・[API](behavior.md#api) の確かめ方 |
 | `scripts/webui_probe.py [--url <URL>]` | 同じくサーバーの Web UI を headless Chromium で開き、[Web UI](behavior.md#web-ui) の確かめ方 |
 
 - どちらも `run_probes.sh` に入れず、単独で流す。
