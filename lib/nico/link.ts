@@ -2,7 +2,7 @@ import { HOST, ORIGIN } from './urls';
 
 const WATCH_PATH = /^\/watch\/((?:sm|nm|so)\d+)\/?$/;
 const FROM = /^\d+(?:\.\d+)?$/;
-/** `/watch/{id}` のページ遷移のリダイレクト先（`public/rules.json`）のパスとフラグメント */
+/** `/watch/{id}` のページ遷移のリダイレクト先（`request-rules.ts`）のパスとフラグメント */
 const DIRECT_PATH = '/robots.txt';
 const DIRECT_HASH = /^#nico-ext-watch\/((?:sm|nm|so)\d+)(\?.*)?$/;
 

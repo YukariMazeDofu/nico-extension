@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from playwright.async_api import async_playwright
 
 SHADOW = "document.querySelector('nico-ext-overlay')?.shadowRoot"
-# 静的な規則で `/robots.txt#nico-ext-watch/` へリダイレクトされる、存在しない動画の URL
+# 動的な規則で `/robots.txt#nico-ext-watch/` へリダイレクトされる、存在しない動画の URL
 RULE_CHECK_URL = "https://www.nicovideo.jp/watch/sm0"
 
 
@@ -25,7 +25,7 @@ def proxy():
 
 
 async def wait_for_rules(ctx, timeout_ms=30000):
-    """拡張の静的な規則（`/watch/` のリダイレクト）が有効になるまで待つ。2 回目以降で有効になったら回数を出力する。"""
+    """拡張の動的な規則（`/watch/` のリダイレクト）が有効になるまで待つ。2 回目以降で有効になったら回数を出力する。"""
     page = await ctx.new_page()
     for tries in range(1, timeout_ms // 500 + 1):
         await page.goto(f"{RULE_CHECK_URL}?try={tries}", wait_until="commit")
@@ -41,7 +41,7 @@ async def wait_for_rules(ctx, timeout_ms=30000):
 
 @asynccontextmanager
 async def launch(ext, **options):
-    """`ext` の拡張の複製を読み込んだ持続コンテキストを開き、静的な規則が有効になってから渡す。
+    """`ext` の拡張の複製を読み込んだ持続コンテキストを開き、動的な規則が有効になってから渡す。
     複製はプローブごとに作る。Chromium は読み込んだ拡張のディレクトリに `_metadata/` を書き込む。
     `options` は `launch_persistent_context` に渡す（`viewport`・`color_scheme` など）。"""
     path = shutil.copytree(ext, os.path.join(tempfile.mkdtemp(), "ext"), ignore=shutil.ignore_patterns("_metadata"))
