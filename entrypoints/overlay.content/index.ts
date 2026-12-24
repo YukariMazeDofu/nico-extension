@@ -45,13 +45,24 @@ export default defineContentScript({
 
   main(ctx) {
     const subscribeButton = mountSubscribeButton(ctx);
-    let close: (() => void) | undefined;
+    let unmount: (() => void) | undefined;
     let playerUi: PlayerUi | undefined;
     // `/watch/{id}` を直接開いたときは、リダイレクト先のページで開いて閉じたらページを離れる
     const direct = directWatchOf(location);
 
+    const close = () => {
+      if (direct) {
+        leaveDirect();
+        return;
+      }
+      unmount?.();
+      subscribeButton.setOverlayOpen(false);
+    };
+
+    /** `href` はクリックしたリンクの URL。ページの URL で開くときは省く */
     const open = async (videoId: string, href?: string) => {
-      close?.();
+      unmount?.();
+      if (direct && href) history.replaceState(history.state, '', `${watchPath(videoId)}${new URL(href).search}`);
       subscribeButton.setOverlayOpen(true);
       markVisited([watchUrl(videoId), ...(href ? [href] : [])]);
       const from = fromSecOf(href ?? location.href);
@@ -67,7 +78,7 @@ export default defineContentScript({
           const button = iconButton('close', 'close');
           button.title = '閉じる (Esc)';
           button.setAttribute('aria-label', '閉じる');
-          button.addEventListener('click', () => close?.());
+          button.addEventListener('click', close);
           const official = textButton('official');
           official.append(icon('external'), el('span', '', '公式で開く'));
           official.title = '公式で開く';
@@ -81,8 +92,7 @@ export default defineContentScript({
             const link = clickedWatchLink(e);
             if (!link) return;
             e.preventDefault();
-            if (direct) location.assign(link.href);
-            else open(link.videoId, link.href);
+            open(link.videoId, link.href);
           });
           const { signal } = controller;
           const theme = mountThemeSwitch(backdrop, signal);
@@ -95,18 +105,21 @@ export default defineContentScript({
         },
       });
       ui.mount();
-      if (direct) {
-        close = leaveDirect;
-        document.title = 'ニコニコ動画';
-        playerUi?.context.then((c) => (document.title = `${c.data.title} - ニコニコ動画`), () => {});
-        return;
-      }
-      close = () => {
+      const mounted = playerUi;
+      unmount = () => {
         ui.remove();
-        close = undefined;
+        unmount = undefined;
         playerUi = undefined;
-        subscribeButton.setOverlayOpen(false);
       };
+      if (direct) {
+        document.title = 'ニコニコ動画';
+        mounted?.context.then(
+          (c) => {
+            if (playerUi === mounted) document.title = `${c.data.title} - ニコニコ動画`;
+          },
+          () => {},
+        );
+      }
     };
 
     if (direct) {
@@ -140,7 +153,7 @@ export default defineContentScript({
           return;
         }
         if (e.key === 'Escape') {
-          if (!playerUi.closeMenu() && !document.fullscreenElement) close?.();
+          if (!playerUi.closeMenu() && !document.fullscreenElement) close();
         } else if (playerUi.handleKey(e)) {
           e.preventDefault();
         }

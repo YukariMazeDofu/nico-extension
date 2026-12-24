@@ -4,7 +4,7 @@
 # ///
 """拡張を読み込んだ headless Chromium で、`/watch/{id}` を直接開いたときの動作を確かめる。
 新しいタブ・ページ内の遷移・外部ページからの遷移・Ctrl+クリックで開いたときに自作プレイヤーで再生されること、
-アドレスバーの URL、サーバーに要求した文書のパス、再読み込み、閉じたときの戻り先、「公式で開く」を順に試す。
+アドレスバーの URL、サーバーに要求した文書のパス、再読み込み、閉じたときの戻り先、オーバーレイ内の動画リンクでの切り替え、「公式で開く」を順に試す。
 `--android` は Android の UA で、外部ページからの遷移だけを試す。
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/direct_probe.py .output/chrome-mv3 <video_id> [--android]"""
 import argparse
@@ -13,6 +13,8 @@ import asyncio
 from probe_common import SHADOW, launch
 
 TOP = "https://www.nicovideo.jp/"
+# シリーズの前後の動画がある動画
+SERIES_VIDEO = "https://www.nicovideo.jp/watch/sm46871555"
 ANDROID_UA = "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
 # `doc` はサーバーに要求した文書のパス（直接開いたときは `/robots.txt`）
 STATE = f"""() => {{ const v = {SHADOW}?.querySelector('video');
@@ -91,7 +93,22 @@ async def main(a):
         await page.keyboard.press("Escape")
         print("close  ", await state(page, 2000))
 
+        print("== 外部ページから遷移 → シリーズの動画リンクで切り替え → 閉じると外部ページ")
+        await page.goto(f"data:text/html,<a href='{SERIES_VIDEO}'>link</a>")
+        await page.click("a")
+        before = await state(page)
+        length = await page.evaluate("history.length")
+        await page.locator("nico-ext-overlay").locator(".series-video").first.click()
+        after = await state(page)
+        print("switch ", {"switched": before["url"] != after["url"], "titleChanged": before["title"] != after["title"],
+                          "history added": await page.evaluate("history.length") - length}, after)
+        await page.reload(wait_until="domcontentloaded")
+        print("reload ", {"same": (await state(page))["url"] == after["url"]})
+        await page.keyboard.press("Escape")
+        print("close  ", await state(page, 2000))
+
         print("== 「公式で開く」 → 戻ると外部ページ")
+        await page.goto(f"data:text/html,<a href='{watch}'>link</a>")
         await page.click("a")
         await page.wait_for_timeout(3000)
         await page.locator("nico-ext-overlay").locator("button.official").click()

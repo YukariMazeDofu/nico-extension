@@ -22,9 +22,9 @@
     - 同期サーバーの Web UI から開いたタブ（`document.referrer` のオリジンが `local:syncServer` の URL のオリジンと同じで、`history.length` が 1）は、タブを閉じる（`window.close()`）。
     - それ以外は履歴を戻る。`history.length` が 1 か、300ms 以内に `beforeunload` が来なければトップページへ `location.replace` する。
     - オーバーレイは消さずに離れ、視聴イベントの `end` は `pagehide` で `keepalive` の fetch で送る。
-1. オーバーレイ内の動画リンクは、そのリンクの URL へ移る。
+1. オーバーレイ内の動画リンクは、ページを移らずにオーバーレイでその動画に切り替え、アドレスバーを `history.replaceState` で `/watch/{id}{クエリ}` に、タブのタイトルをその動画のものにする。履歴の項目は増えず、閉じたときの動作は最初の動画で閉じたときと同じ。
 
-- **確かめ方**: `direct_probe.py` の 4 つの場面（Ctrl+クリックの新しいタブ、トップページからの遷移、戻る先がない位置、外部ページからの遷移）で `overlay: True`・`t` が進む・アドレスバーが `/watch/{id}`・サーバーへの要求が `/robots.txt`、閉じたあとの `url` が期待どおり（トップページか元のページ）。Web UI から開いたタブを閉じることは `subscribe_probe.py`（[Web UI で開いた動画](#web-ui-で開いた動画)）。
+- **確かめ方**: `direct_probe.py` の 4 つの場面（Ctrl+クリックの新しいタブ、トップページからの遷移、戻る先がない位置、外部ページからの遷移）で `overlay: True`・`t` が進む・アドレスバーが `/watch/{id}`・サーバーへの要求が `/robots.txt`、閉じたあとの `url` が期待どおり（トップページか元のページ）。「動画リンクで切り替え」で、`url` と `title` が切り替えた動画、`history added: 0`、閉じると外部ページ。Web UI から開いたタブを閉じることは `subscribe_probe.py`（[Web UI で開いた動画](#web-ui-で開いた動画)）。
 
 ### 公式で開く
 
@@ -333,7 +333,7 @@ https://www.nicovideo.jp/watch/sm39244189?from=400&ref=my_nicoru_passive
 
 - **確かめ方**: `subscribe_probe.py`。
     - 同期サーバーの Web UI を開くと `<html>` に `data-nico-ext-views` がある。`local:syncServer` を空にして開き直すとない。
-    - Web UI の未視聴の動画のリンクのクリックで開いた新しいタブで、オーバーレイが開く。サーバーの `GET /api/views` のその動画の履歴が `source: 'extension'` の 1 件だけ。オーバーレイを閉じるとタブが閉じる。
+    - Web UI の未視聴の動画のリンクのクリックで開いた新しいタブで、オーバーレイが開く。サーバーの `GET /api/views` のその動画の履歴が `source: 'extension'` の 1 件だけ。オーバーレイ内のシリーズの動画に切り替えても、オーバーレイを閉じるとタブが閉じる。
 
 ### 同期サーバーの設定
 
