@@ -376,12 +376,16 @@ async def main(a) -> None:
                 s == 200 and bool(entry) and len(entries) == 1 and entries[0]["source"] == "extension",
                 f"(referrer={referrer} {entries})",
             )
+            await tab.locator("nico-ext-overlay").locator(".series-video").first.click()
+            switched = await await_until(lambda: not tab.url.endswith(vid), 10)
+            await asyncio.sleep(3)
+            check("シリーズの動画に切り替えても履歴が増えない", bool(switched) and await tab.evaluate("history.length") == 1, f"({vid} -> {tab.url})")
             try:
                 await tab.keyboard.press("Escape")
             except PlaywrightError:
                 pass  # 押した直後にタブが閉じる
             closed = await await_until(lambda: tab.is_closed(), 10)
-            check("オーバーレイを閉じるとタブが閉じる", bool(closed), f"(url={None if tab.is_closed() else tab.url})")
+            check("切り替えたあとオーバーレイを閉じるとタブが閉じる", bool(closed), f"(url={None if tab.is_closed() else tab.url})")
             server.api.json("DELETE", "/api/subscriptions/series/153335")
     finally:
         server.stop()

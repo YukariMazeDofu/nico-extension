@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 """拡張を読み込んだ headless Chromium（未ログイン、Android の UA・412×915 のモバイルの画面・タッチ有効）で、タッチの操作とメニューを確かめる。
-viewport の幅、バーの項目と大きさ・5 秒戻る・進むのボタン、画面を横にして戻したときの再生、タップ・ダブルタップ・長押し・横に動かすシーク、メニュー（右クリック・長押し・⋮ のボタン、項目、Esc と外の押下）を見る。
+viewport の幅、バーの項目と大きさ・5 秒戻る・進むのボタン、画面を横にして戻したときの再生、タップ・ダブルタップ・長押し・横に動かすシーク、シークバーのドラッグ（指・マウス、離す前の追従、元の位置に戻して離したとき、終わりまで動かして戻したとき）、メニュー（右クリック・長押し・⋮ のボタン、項目、Esc と外の押下）を見る。
 タッチは CDP の `Input.dispatchTouchEvent` で送る。
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/touch_probe.py .output/chrome-mv3 <video_id>"""
 import argparse
@@ -186,6 +186,58 @@ async def main(a):
         t1 = (await state())["t"]
         print("touch drag:", {"beforeEnd": round(mid["t"] - t0, 1), "afterEnd": round(t1 - t0, 1),
                               "osd": await page.evaluate(f"() => {SHADOW}.querySelector('.osd').textContent")})
+
+        # シークバー: 指で 25% から 75% へ
+        bar = await rect(".seek-input")
+        by = bar["y"] + bar["h"] / 2
+        at = lambda f: bar["x"] + bar["w"] * f
+        thumb = lambda: page.evaluate(f"() => +{SHADOW}.querySelector('.seek-input').value")
+
+        async def held():
+            await page.wait_for_timeout(1500)
+            return {**await state(), "thumb": await thumb()}
+
+        async def report(name, before, mid):
+            pos = await thumb()
+            await page.wait_for_timeout(1000)
+            after = await state()
+            await page.wait_for_timeout(1000)
+            print(f"seek drag {name}:", {"live": mid["t"] != before["t"] and abs(mid["t"] - mid["thumb"]) < 3, "near": abs(after["t"] - pos) < 3,
+                                         "paused": [before["paused"], mid["paused"], after["paused"]], "thumbFollows": await thumb() > pos})
+
+        before = await state()
+        await report("touch", before, await touch.drag(at(0.25), at(0.75), by, held))
+
+        # マウス: 再生したまま動かす。続けて、終わりまで動かして戻す。最後に、止めた 0 秒から動かし、0 秒に戻して離してから再生する
+        await page.evaluate(f"() => {SHADOW}.querySelector('video').play()")
+        for name, path in [("mouse", [0.75, 0.25]), ("end", [0.25, 1.2, 0.5]), ("return", [0, 0.3, -0.2])]:
+            if name == "return":
+                await page.evaluate(f"() => {{ const v = {SHADOW}.querySelector('video'); v.pause(); v.currentTime = 0; }}")
+                await page.wait_for_timeout(1000)
+            before = await state()
+            await page.mouse.move(at(path[0]), by)
+            await page.mouse.down()
+            for f in path[1:]:
+                await page.mouse.move(at(f), by, steps=10)
+                mid = await held()
+            await page.mouse.up()
+            await page.evaluate(f"() => {SHADOW}.querySelector('video').play()")
+            await report(name, before, mid)
+
+        # 3 秒かけて動かし続け、シークの間隔を見る
+        await page.evaluate(f"""() => {{ const v = {SHADOW}.querySelector('video'); window.seekLog = [];
+            for (const type of ['seeking', 'seeked']) v.addEventListener(type, () => window.seekLog.push([type, performance.now()])); }}""")
+        await page.mouse.move(at(0.1), by)
+        await page.mouse.down()
+        for i in range(60):
+            await page.mouse.move(at(0.1 + 0.01 * i), by)
+            await page.wait_for_timeout(50)
+        seeks = await page.evaluate("() => window.seekLog")
+        await page.mouse.up()
+        gaps = [b[1] - a[1] for a, b in zip(seeks, seeks[1:]) if (a[0], b[0]) == ("seeked", "seeking")]
+        print("seek drag pace:", {"seeks": sum(k == "seeking" for k, _ in seeks), "minGapMs": round(min(gaps, default=0))})
+        await page.wait_for_timeout(1000)
+        await page.evaluate(f"() => {SHADOW}.querySelector('video').pause()")
 
         # メニュー: 右クリック（タッチの直後はマウス互換のイベントとして無視するので待つ）
         await page.wait_for_timeout(1000)

@@ -917,6 +917,7 @@ option {
     display: flex;
     gap: 10px;
     align-items: center;
+    min-height: 40px;
     color: var(--fg);
     font-weight: 700;
 
@@ -946,6 +947,10 @@ option {
   gap: 6px 12px;
   margin: 0;
   font-size: 13px;
+
+  &:empty {
+    display: none;
+  }
 
   & dt {
     color: var(--fg-3);
