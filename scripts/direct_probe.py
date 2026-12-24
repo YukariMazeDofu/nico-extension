@@ -28,14 +28,19 @@ async def state(page, wait=4000):
     return await page.evaluate(STATE)
 
 
+async def open_from_external(page, url):
+    """`url` へのリンクだけの外部ページを開き、リンクを押す。"""
+    await page.goto(f"data:text/html,<a href='{url}'>link</a>")
+    await page.click("a")
+
+
 async def android(a):
     watch = f"https://www.nicovideo.jp/watch/{a.video_id}"
     async with launch(a.ext, user_agent=ANDROID_UA) as ctx:
         page = await ctx.new_page()
         page.on("pageerror", lambda e: print("pageerror", e))
         print("== Android の UA で外部ページから遷移 → 再生")
-        await page.goto(f"data:text/html,<a href='{watch}'>link</a>")
-        await page.click("a")
+        await open_from_external(page, watch)
         print("open   ", await state(page))
         await page.keyboard.press("Space")
         print("play   ", await state(page))
@@ -87,15 +92,13 @@ async def main(a):
         await tab.close()
 
         print("== 外部ページから遷移 → 閉じると戻る")
-        await page.goto(f"data:text/html,<a href='{watch}'>link</a>")
-        await page.click("a")
+        await open_from_external(page, watch)
         print("open   ", await state(page))
         await page.keyboard.press("Escape")
         print("close  ", await state(page, 2000))
 
         print("== 外部ページから遷移 → シリーズの動画リンクで切り替え → 閉じると外部ページ")
-        await page.goto(f"data:text/html,<a href='{SERIES_VIDEO}'>link</a>")
-        await page.click("a")
+        await open_from_external(page, SERIES_VIDEO)
         before = await state(page)
         length = await page.evaluate("history.length")
         await page.locator("nico-ext-overlay").locator(".series-video").first.click()
@@ -108,8 +111,7 @@ async def main(a):
         print("close  ", await state(page, 2000))
 
         print("== 「公式で開く」 → 戻ると外部ページ")
-        await page.goto(f"data:text/html,<a href='{watch}'>link</a>")
-        await page.click("a")
+        await open_from_external(page, watch)
         await page.wait_for_timeout(3000)
         await page.locator("nico-ext-overlay").locator("button.official").click()
         print("official", await state(page))

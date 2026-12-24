@@ -59,13 +59,12 @@ export default defineContentScript({
       subscribeButton.setOverlayOpen(false);
     };
 
-    /** `href` はクリックしたリンクの URL。ページの URL で開くときは省く */
-    const open = async (videoId: string, href?: string) => {
+    const open = async (videoId: string, href: string) => {
       unmount?.();
-      if (direct && href) history.replaceState(history.state, '', `${watchPath(videoId)}${new URL(href).search}`);
+      if (direct) history.replaceState(history.state, '', `${watchPath(videoId)}${new URL(href).search}`);
       subscribeButton.setOverlayOpen(true);
-      markVisited([watchUrl(videoId), ...(href ? [href] : [])]);
-      const from = fromSecOf(href ?? location.href);
+      markVisited([watchUrl(videoId), href]);
+      const from = fromSecOf(href);
       const ui = await createShadowRootUi<AbortController>(ctx, {
         name: 'nico-ext-overlay',
         position: 'modal',
@@ -96,7 +95,17 @@ export default defineContentScript({
           });
           const { signal } = controller;
           const theme = mountThemeSwitch(backdrop, signal);
-          playerUi = mountPlayerUi(backdrop, videoId, { actions: [theme, official, button], signal, from });
+          const player = mountPlayerUi(backdrop, videoId, { actions: [theme, official, button], signal, from });
+          playerUi = player;
+          if (direct) {
+            document.title = 'ニコニコ動画';
+            player.context.then(
+              (c) => {
+                if (!signal.aborted) document.title = `${c.data.title} - ニコニコ動画`;
+              },
+              () => {},
+            );
+          }
           if (navigator.userAgent.includes('Android')) fitViewportToDevice(signal);
           return controller;
         },
@@ -105,27 +114,14 @@ export default defineContentScript({
         },
       });
       ui.mount();
-      const mounted = playerUi;
       unmount = () => {
         ui.remove();
         unmount = undefined;
         playerUi = undefined;
       };
-      if (direct) {
-        document.title = 'ニコニコ動画';
-        mounted?.context.then(
-          (c) => {
-            if (playerUi === mounted) document.title = `${c.data.title} - ニコニコ動画`;
-          },
-          () => {},
-        );
-      }
     };
 
-    if (direct) {
-      history.replaceState(history.state, '', `${watchPath(direct.videoId)}${direct.search}`);
-      open(direct.videoId);
-    }
+    if (direct) open(direct.videoId, `${watchUrl(direct.videoId)}${direct.search}`);
 
     ctx.addEventListener(
       document,

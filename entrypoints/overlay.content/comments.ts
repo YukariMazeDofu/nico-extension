@@ -148,6 +148,7 @@ export function mountComments(
 
   const load = async () => {
     const ctx = await context;
+    if (signal.aborted) return;
     const fetched = await fetchCommentThreads(ctx);
     if (signal.aborted) return;
     threads = fetched.threads;
