@@ -59,6 +59,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 | UI | `menu.ts` | 右クリック・長押し・バーのボタンで開くメニュー |
 | UI | `touch.ts` | 動画の枠のタッチの判定（タップ・ダブルタップ・長押し・横に動かすシーク） |
 | UI | `info.ts` | 上段と「動画の詳細」、説明文のサニタイズと再生位置のボタン |
+| UI | `tags.ts` | タグの並びと開閉 |
 | UI | `panel.ts`・`comment-list.ts`・`settings-panel.ts`・`setting-controls.ts` | 右パネル（タブの上の欄とタブ）、コメント一覧、設定 |
 | UI | `like.ts` | 右パネルのいいね！の欄（ボタンとお礼メッセージ） |
 | UI | `post.ts` | コメントの投稿欄 |

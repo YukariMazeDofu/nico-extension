@@ -1,4 +1,4 @@
-import { refineHeatmap } from '@/lib/comment/heatmap';
+import { type HeatmapSource, refineHeatmap } from '@/lib/comment/heatmap';
 import { bindSetting, seekHeatmapGammaSetting, seekHeatmapSetting } from '@/lib/settings';
 
 const BINS = 200;
@@ -24,12 +24,6 @@ function rainbow(t: number): string {
 function heatGradient(values: number[], gamma: number): string {
   const stops = values.map((t, j) => `${rainbow(t ** gamma)} ${(((j + 0.5) / values.length) * 100).toFixed(2)}%`);
   return `linear-gradient(to right, ${stops.join(', ')})`;
-}
-
-export interface HeatmapSource {
-  /** `voltageZone.heatmap` */
-  heatmap: number[];
-  vposMs: number[];
 }
 
 /** シークバーの帯を盛り上がりの色（`--heat`）にし、`heat` クラスを付ける。表示と強調の設定に追従する。 */

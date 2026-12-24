@@ -5,11 +5,12 @@ import { sendViews } from '@/lib/sync/views';
 import { syncTargetOf, type SyncTarget } from '@/lib/sync/target';
 import type { Subscription } from '@/server/src/types';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
-import { el } from './dom';
+import { textButton } from './dom';
 import { formatCount } from './format';
-import { icon } from './icons';
+import { type IconName, icon } from './icons';
 
-type State = 'loading' | 'sending' | 'unregistered' | 'registered' | 'failed';
+/** `busy` は問い合わせ中・送信中 */
+type State = 'busy' | 'unregistered' | 'registered' | 'failed';
 
 export interface SubscribeButton {
   /** オーバーレイを開いている間 true で隠す */
@@ -24,7 +25,7 @@ export function mountSubscribeButton(ctx: ContentScriptContext): SubscribeButton
   let ui: { remove(): void } | undefined;
   let container: HTMLElement | undefined;
   let button: HTMLButtonElement | undefined;
-  let state: State = 'loading';
+  let state: State = 'busy';
   let subscription: Subscription | undefined;
   let failure = '';
   /** 問い合わせ・送信の直近の実行番号。古い結果は無視する */
@@ -34,21 +35,18 @@ export function mountSubscribeButton(ctx: ContentScriptContext): SubscribeButton
 
   const render = () => {
     if (!button) return;
-    const busy = state === 'loading' || state === 'sending';
-    button.disabled = busy;
+    const views: Record<State, { label: string; icon?: IconName }> = {
+      busy: { label: '未視聴リスト…' },
+      unregistered: { label: '未視聴リストに登録', icon: 'add' },
+      registered: { label: `未視聴リストから外す（未視聴 ${formatCount(subscription?.unwatchedCount ?? 0)}）`, icon: 'check' },
+      failed: { label: '同期サーバーに接続できません', icon: 'warn' },
+    };
+    const view = views[state];
+    button.disabled = state === 'busy';
     button.title = state === 'failed' ? failure : '';
     button.classList.toggle('accent', state === 'unregistered');
     button.classList.toggle('error', state === 'failed');
-    const label = busy
-      ? '未視聴リスト…'
-      : state === 'failed'
-        ? '同期サーバーに接続できません'
-        : state === 'registered'
-          ? `未視聴リストから外す（未視聴 ${formatCount(subscription?.unwatchedCount ?? 0)}）`
-          : '未視聴リストに登録';
-    const iconName =
-      state === 'failed' ? 'warn' : state === 'registered' ? 'check' : state === 'unregistered' ? 'add' : undefined;
-    button.replaceChildren(...(iconName ? [icon(iconName)] : []), label);
+    button.replaceChildren(...(view.icon ? [icon(view.icon)] : []), view.label);
   };
 
   const fail = (token: number, e: unknown) => {
@@ -61,7 +59,7 @@ export function mountSubscribeButton(ctx: ContentScriptContext): SubscribeButton
 
   const query = (current: SyncTarget) => {
     const token = ++seq;
-    state = 'loading';
+    state = 'busy';
     render();
     getSubscription(current).then(
       (sub) => {
@@ -76,7 +74,7 @@ export function mountSubscribeButton(ctx: ContentScriptContext): SubscribeButton
   };
 
   const onClick = () => {
-    if (!target || state === 'loading' || state === 'sending') return;
+    if (!target || state === 'busy') return;
     const current = target;
     if (state === 'failed') {
       query(current);
@@ -84,17 +82,13 @@ export function mountSubscribeButton(ctx: ContentScriptContext): SubscribeButton
     }
     const registering = state === 'unregistered';
     const token = ++seq;
-    state = 'sending';
+    state = 'busy';
     render();
-    const run = async (): Promise<Subscription | undefined> => {
-      if (registering) return subscribeTo(current);
-      await unsubscribeFrom(current);
-      return undefined;
-    };
-    run().then(
+    const sent: Promise<Subscription | void> = registering ? subscribeTo(current) : unsubscribeFrom(current);
+    sent.then(
       (sub) => {
         if (token !== seq) return;
-        subscription = sub;
+        subscription = sub ?? undefined;
         state = registering ? 'registered' : 'unregistered';
         render();
         log.info(`subscribe: ${registering ? 'registered' : 'unsubscribed'} ${current.type}/${current.id}`);
@@ -110,8 +104,7 @@ export function mountSubscribeButton(ctx: ContentScriptContext): SubscribeButton
       onMount(box) {
         box.classList.add('subscribe');
         box.hidden = overlayOpen;
-        const b = el('button');
-        b.type = 'button';
+        const b = textButton();
         b.addEventListener('click', onClick);
         box.append(b);
         container = box;

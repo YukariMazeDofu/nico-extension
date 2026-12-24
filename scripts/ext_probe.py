@@ -47,7 +47,7 @@ async def check_comments(page):
 
 LAYOUT = f"""() => {{ const r = {SHADOW}; const rect = (s) => r.querySelector(s).getBoundingClientRect();
     const stage = rect('.stage'), controls = rect('.controls');
-    return {{title: r.querySelector('.title')?.textContent.slice(0, 30), tags: r.querySelectorAll('.tag').length,
+    return {{title: r.querySelector('.title')?.textContent.slice(0, 30), tags: r.querySelectorAll('.tags a').length,
       panel: r.querySelector('.panel').children.length, pinned: r.querySelector('.player').classList.contains('pinned'),
       controlsBelowVideo: controls.top >= stage.bottom - 1, controlsOpacity: getComputedStyle(r.querySelector('.controls')).opacity,
       like: (b => b && {{disabled: b.disabled, pressed: b.getAttribute('aria-pressed'), title: b.title,

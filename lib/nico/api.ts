@@ -23,18 +23,32 @@ export async function nicoFetch<T>(what: string, url: string, init: RequestInit)
   return json?.data;
 }
 
-/** JSON のボディを `credentials: 'include'` で POST し、応答の `data` を返す。`headers` は `FRONTEND_HEADERS` と `Content-Type` に足す。 */
+/** `text` に、API の失敗なら `(errorCode か HTTP の状態)` を付ける */
+export const withReason = (text: string, e: unknown) => (e instanceof NicoApiError ? `${text} (${e.code ?? e.status})` : text);
+
+/** ログに出す失敗の内容 */
+export const errorLog = (e: unknown) => (e instanceof NicoApiError ? `${e.status} ${e.code}` : String(e));
+
+/** nvapi を `credentials: 'include'` と `FRONTEND_HEADERS` で呼び、応答の `data` を返す。`headers` は `FRONTEND_HEADERS` に足す。 */
+export function nvapiFetch<T>(
+  what: string,
+  url: string,
+  { headers, ...init }: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {},
+): Promise<T> {
+  return nicoFetch<T>(what, url, { credentials: 'include', ...init, headers: { ...FRONTEND_HEADERS, ...headers } });
+}
+
+/** JSON のボディを `nvapiFetch` で POST する。 */
 export function postNvapi<T>(
   what: string,
   url: string,
   body: unknown,
   { headers = {}, keepalive = false }: { headers?: Record<string, string>; keepalive?: boolean } = {},
 ): Promise<T> {
-  return nicoFetch<T>(what, url, {
+  return nvapiFetch<T>(what, url, {
     method: 'POST',
-    credentials: 'include',
     keepalive,
-    headers: { ...FRONTEND_HEADERS, 'Content-Type': 'application/json', ...headers },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
 }

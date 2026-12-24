@@ -1,4 +1,4 @@
-const SEEK_STEP = 5;
+export const SEEK_STEP = 5;
 const SEEK_STEP_LONG = 10;
 const VOLUME_STEP = 0.05;
 const WHEEL_STEP_PX = 50;
@@ -17,62 +17,27 @@ export interface PlayerActions {
   focusCommentForm(): void;
 }
 
-export interface Shortcut {
+interface Shortcut {
   /** `KeyboardEvent.key`。1 文字のキーは小文字 */
   keys: string[];
-  /** 表示用のキー名 */
-  label: string;
-  description: string;
   run(key: string): void;
 }
-
-const DIGITS = [...'0123456789'];
 
 /** オーバーレイのキーボードショートカット。Esc（閉じる）は含まない。 */
 export function playerShortcuts(video: HTMLVideoElement, a: PlayerActions): Shortcut[] {
   return [
-    { keys: [' ', 'k'], label: 'Space / K', description: '再生・一時停止', run: a.togglePlay },
-    {
-      keys: ['ArrowLeft', 'ArrowRight'],
-      label: '← / →',
-      description: `${SEEK_STEP} 秒戻る・進む`,
-      run: (k) => a.seekBy(k === 'ArrowRight' ? SEEK_STEP : -SEEK_STEP),
-    },
-    {
-      keys: ['j', 'l'],
-      label: 'J / L',
-      description: `${SEEK_STEP_LONG} 秒戻る・進む`,
-      run: (k) => a.seekBy(k === 'l' ? SEEK_STEP_LONG : -SEEK_STEP_LONG),
-    },
-    {
-      keys: ['ArrowUp', 'ArrowDown'],
-      label: '↑ / ↓',
-      description: `音量 ±${VOLUME_STEP * 100}%`,
-      run: (k) => a.setVolume(video.volume + (k === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP)),
-    },
-    { keys: ['m'], label: 'M', description: 'ミュート', run: a.toggleMute },
-    { keys: ['c'], label: 'C', description: 'コメントの表示・非表示', run: a.toggleComments },
-    { keys: ['h'], label: 'H', description: 'コントロールを動画に重ねる・動画の下に置く', run: a.togglePin },
-    { keys: ['f'], label: 'F', description: '全画面', run: a.toggleFullscreen },
-    {
-      keys: ['<', '>'],
-      label: '< / >',
-      description: '再生速度を 1 段階下げる・上げる',
-      run: (k) => a.stepRate(k === '>' ? 1 : -1),
-    },
-    {
-      keys: DIGITS,
-      label: '0〜9',
-      description: '動画の 0〜90% の位置へ',
-      run: (k) => a.seekTo(((video.duration || 0) * Number(k)) / 10),
-    },
-    {
-      keys: ['Home', 'End'],
-      label: 'Home / End',
-      description: '先頭・末尾へ',
-      run: (k) => a.seekTo(k === 'End' ? video.duration || 0 : 0),
-    },
-    { keys: ['Enter'], label: 'Enter', description: 'コメントの入力欄に移る', run: a.focusCommentForm },
+    { keys: [' ', 'k'], run: a.togglePlay },
+    { keys: ['ArrowLeft', 'ArrowRight'], run: (k) => a.seekBy(k === 'ArrowRight' ? SEEK_STEP : -SEEK_STEP) },
+    { keys: ['j', 'l'], run: (k) => a.seekBy(k === 'l' ? SEEK_STEP_LONG : -SEEK_STEP_LONG) },
+    { keys: ['ArrowUp', 'ArrowDown'], run: (k) => a.setVolume(video.volume + (k === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP)) },
+    { keys: ['m'], run: a.toggleMute },
+    { keys: ['c'], run: a.toggleComments },
+    { keys: ['h'], run: a.togglePin },
+    { keys: ['f'], run: a.toggleFullscreen },
+    { keys: ['<', '>'], run: (k) => a.stepRate(k === '>' ? 1 : -1) },
+    { keys: [...'0123456789'], run: (k) => a.seekTo(((video.duration || 0) * Number(k)) / 10) },
+    { keys: ['Home', 'End'], run: (k) => a.seekTo(k === 'End' ? video.duration || 0 : 0) },
+    { keys: ['Enter'], run: a.focusCommentForm },
   ];
 }
 

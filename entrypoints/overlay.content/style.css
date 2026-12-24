@@ -48,6 +48,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 a {
   color: var(--link);
   text-decoration: none;
@@ -130,12 +134,12 @@ svg {
   }
 }
 
-/* 列の幅と `.player` の大きさは fit.ts が style で設定する */
+/* `--video-width`・`--player-height`・`--panel-width` は fit.ts が設定する */
 .window {
   position: absolute;
   inset: 16px;
   display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 320px;
+  grid-template: auto minmax(0, 1fr) / var(--video-width, minmax(0, 1fr)) var(--panel-width, 320px);
   justify-content: center;
   gap: 12px 16px;
 
@@ -158,7 +162,7 @@ svg {
   min-width: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
+  align-items: baseline;
   gap: 2px 14px;
 }
 
@@ -202,8 +206,14 @@ svg {
 .tags {
   display: flex;
   gap: 6px;
-  overflow: hidden;
-  mask-image: linear-gradient(to right, #000 85%, transparent);
+  min-width: 0;
+  white-space: nowrap;
+
+  &.expanded {
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .tag {
@@ -211,6 +221,7 @@ svg {
   display: inline-flex;
   gap: 3px;
   align-items: center;
+  max-width: 100%;
   padding: 1px 8px;
   border-radius: 999px;
   background: var(--fill);
@@ -226,9 +237,14 @@ svg {
   & svg {
     width: 13px;
     height: 13px;
+    flex: none;
     color: var(--lock);
     stroke-width: 2.2;
   }
+}
+
+.tag-more {
+  color: var(--fg-2);
 }
 
 .actions {
@@ -243,7 +259,8 @@ svg {
   height: 16px;
 }
 
-.official {
+.official,
+.like-button {
   display: inline-flex;
   gap: 6px;
   align-items: center;
@@ -254,7 +271,9 @@ svg {
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
+}
 
+.official {
   &:hover {
     background: var(--fill-hover);
   }
@@ -282,6 +301,74 @@ svg {
   }
 }
 
+/* 縦長の画面の上段。タイトルとボタン、投稿日時と各カウントとテーマ、タグの順に折り返す */
+.window.portrait {
+  --action-size: 32px;
+  --tag-height: auto;
+
+  @media (pointer: coarse) {
+    --action-size: 44px;
+    --tag-height: 32px;
+  }
+
+  & .info {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  & :is(.info-body, .actions) {
+    display: contents;
+  }
+
+  & .title {
+    flex: 1 0 calc(100% - 2 * (var(--action-size) + 8px));
+    width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  & :is(.official, .close) {
+    order: 1;
+    flex: none;
+    justify-content: center;
+    width: var(--action-size);
+    height: var(--action-size);
+    padding: 0;
+  }
+
+  & .official {
+    margin-left: auto;
+
+    & span {
+      display: none;
+    }
+  }
+
+  & .meta {
+    order: 2;
+    flex: 1 0 auto;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  & .theme {
+    order: 2;
+    margin-left: auto;
+  }
+
+  & .tags {
+    order: 3;
+    flex: 0 0 100%;
+  }
+
+  & .tag {
+    min-height: var(--tag-height);
+  }
+}
+
 /* 動画とコントロール */
 .player {
   position: relative;
@@ -289,7 +376,8 @@ svg {
   justify-self: center;
   display: flex;
   flex-direction: column;
-  width: 100%;
+  width: var(--video-width, 100%);
+  height: var(--player-height, auto);
   min-height: 0;
   overflow: hidden;
   border-radius: 4px;
@@ -298,8 +386,8 @@ svg {
   color-scheme: dark;
 
   &:fullscreen {
-    width: 100vw !important;
-    height: 100vh !important;
+    width: 100vw;
+    height: 100vh;
     border-radius: 0;
   }
 }
@@ -444,10 +532,6 @@ video {
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.5);
   color: #f2f2f2;
   font-size: 14px;
-
-  &[hidden] {
-    display: none;
-  }
 }
 
 .menu-item {
@@ -705,17 +789,6 @@ option {
 }
 
 .like-button {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: var(--fill);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-
   & svg {
     width: 16px;
     height: 16px;
@@ -744,7 +817,7 @@ option {
   font-variant-numeric: tabular-nums;
 }
 
-/* 画面の幅が 900px 以下では、`.expanded` でないとき 1 行に省略する */
+/* パネルが動画の下にあるとき（`.narrow`）は、`.expanded` でないとき 1 行に省略する */
 .like-message {
   width: 100%;
   height: 3lh;
@@ -819,10 +892,6 @@ option {
   cursor: pointer;
   user-select: none;
 
-  &[hidden] {
-    display: none;
-  }
-
   & input {
     margin: 0;
     accent-color: var(--accent);
@@ -835,10 +904,6 @@ option {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-
-  &[hidden] {
-    display: none;
-  }
 }
 
 /* 動画の詳細タブ */

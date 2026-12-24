@@ -3,29 +3,19 @@ import type { Subscription, View } from '@/server/src/types';
 import type { RelayResponse } from './relay';
 import type { SyncTarget } from './target';
 
-/** 同期サーバーの応答。`status` は HTTP の状態 */
-interface SyncResponse {
-  status: number;
-  body: unknown;
-}
-
-/** 同期サーバーに届かなかった（URL 未設定、ネットワークの失敗、打ち切り、期待した HTTP の状態でない）。`message` は HTTP の状態か失敗の内容 */
-class SyncError extends Error {}
-
-/** `method path` を service worker への `sendMessage` で送り、応答を返す。service worker が応答しないときは `SyncError` */
-async function syncRequest(method: string, path: string, body?: unknown): Promise<SyncResponse> {
+/**
+ * `method path` を service worker への `sendMessage` で送り、応答の HTTP の状態と body を返す。
+ * 同期サーバーに届かないとき（URL 未設定、ネットワークの失敗、打ち切り）、service worker が応答しないとき、状態が `expected` にないときは、
+ * HTTP の状態か失敗の内容を `message` に持つ `Error` を投げる。
+ */
+async function syncRequest(method: string, path: string, expected: number[], body?: unknown): Promise<{ status: number; body: unknown }> {
   const result: RelayResponse | undefined = await browser.runtime
     .sendMessage({ method, path, body })
     .catch((e: unknown) => ({ error: String(e) }));
-  if (result?.error !== undefined) throw new SyncError(result.error);
-  if (typeof result?.status !== 'number') throw new SyncError('no response from the background');
+  if (result?.error !== undefined) throw new Error(result.error);
+  if (typeof result?.status !== 'number') throw new Error('no response from the background');
+  if (!expected.includes(result.status)) throw new Error(`HTTP ${result.status}`);
   return { status: result.status, body: result.body };
-}
-
-/** 応答のうち `expected` の HTTP の状態だけを成功として body を返す */
-function expect(res: SyncResponse, expected: number): unknown {
-  if (res.status !== expected) throw new SyncError(`HTTP ${res.status}`);
-  return res.body;
 }
 
 const subPath = (target: SyncTarget) => `/api/subscriptions/${target.type}/${target.id}`;
@@ -55,27 +45,26 @@ export async function isSyncServerOrigin(url: string): Promise<boolean> {
 
 /** 登録の有無問い合わせ。未登録（404）は `undefined` */
 export async function getSubscription(target: SyncTarget): Promise<Subscription | undefined> {
-  const res = await syncRequest('GET', subPath(target));
-  if (res.status === 404) return undefined;
-  return expect(res, 200) as Subscription;
+  const res = await syncRequest('GET', subPath(target), [200, 404]);
+  return res.status === 404 ? undefined : (res.body as Subscription);
 }
 
 /** 登録する。最初の取得のあとの `Subscription` を返す */
 export async function subscribeTo(target: SyncTarget): Promise<Subscription> {
-  return expect(await syncRequest('PUT', subPath(target), {}), 200) as Subscription;
+  return (await syncRequest('PUT', subPath(target), [200], {})).body as Subscription;
 }
 
 /** 登録解除する */
 export async function unsubscribeFrom(target: SyncTarget): Promise<void> {
-  expect(await syncRequest('DELETE', subPath(target)), 204);
+  await syncRequest('DELETE', subPath(target), [204]);
 }
 
 /** 「接続を確かめる」。登録の件数を返す */
 export async function checkConnection(): Promise<number> {
-  return (expect(await syncRequest('GET', '/api/subscriptions'), 200) as Subscription[]).length;
+  return ((await syncRequest('GET', '/api/subscriptions', [200])).body as Subscription[]).length;
 }
 
 /** 履歴を足す */
 export async function postViews(views: View[]): Promise<void> {
-  expect(await syncRequest('POST', '/api/views', views), 204);
+  await syncRequest('POST', '/api/views', [204], views);
 }

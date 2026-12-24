@@ -2,7 +2,7 @@ const MOVE_PX = 10;
 const LONG_PRESS_MS = 400;
 const TAP_GAP_MS = 200;
 const TAP_GAP_PX = 30;
-/** タッチのあとに来るマウス互換の `click`・`dblclick` を無視する時間 */
+/** タッチのあとに来るマウス互換のイベントと長押しの `contextmenu` を止める時間 */
 const COMPAT_MS = 800;
 
 /** 動画の枠の左 1/3 が -1、中央が 0、右 1/3 が 1 */
@@ -17,15 +17,13 @@ export interface TouchActions {
   scrub(fraction: number, done: boolean): void;
 }
 
-export interface TouchInput {
-  /** 直前にタッチの操作があった。マウス互換のイベントを無視するのに使う */
-  recent(): boolean;
-}
-
 type State = 'pending' | 'long' | 'scrub' | 'none';
 
-/** `target` への `pointerType: 'touch'` の操作を、タップ・続けたタップ・長押し・横に動かすシークに分ける。 */
-export function mountTouch(target: HTMLElement, actions: TouchActions, signal: AbortSignal): TouchInput {
+/**
+ * `target` への `pointerType: 'touch'` の操作を、タップ・続けたタップ・長押し・横に動かすシークに分ける。
+ * タッチのあとに来るマウス互換の `click`・`dblclick` と、長押しの `contextmenu`（`target` の外に届いたものも）は止める。
+ */
+export function mountTouch(target: HTMLElement, actions: TouchActions, signal: AbortSignal) {
   let pointerId: number | null = null;
   let state: State = 'none';
   let startX = 0;
@@ -138,5 +136,12 @@ export function mountTouch(target: HTMLElement, actions: TouchActions, signal: A
     clearTimeout(seq?.timer);
   });
 
-  return { recent: () => performance.now() - lastTouchAt < COMPAT_MS };
+  const swallow = (e: Event) => {
+    if (performance.now() - lastTouchAt >= COMPAT_MS) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  target.addEventListener('click', swallow, { capture: true, signal });
+  target.addEventListener('dblclick', swallow, { capture: true, signal });
+  window.addEventListener('contextmenu', swallow, { capture: true, signal });
 }

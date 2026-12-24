@@ -3,7 +3,7 @@ import { directWatchOf, fromSecOf, watchIdFromAnchor } from '@/lib/nico/link';
 import { officialWatchUrl, watchPath, watchUrl } from '@/lib/nico/urls';
 import { isSyncServerOrigin } from '@/lib/sync/client';
 import { mountPlayerUi, type PlayerUi } from './controls';
-import { el, iconButton } from './dom';
+import { el, iconButton, textButton } from './dom';
 import { icon } from './icons';
 import { mountSubscribeButton } from './subscribe';
 import { mountThemeSwitch } from './theme';
@@ -24,7 +24,13 @@ async function leaveDirect() {
   else leave();
 }
 
-const isPlainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+/** 修飾キーなしの左クリックが動画のリンクに当たっていれば、その動画 ID と URL */
+function clickedWatchLink(e: MouseEvent): { videoId: string; href: string } | undefined {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return undefined;
+  const a = (e.target as Element | null)?.closest('a');
+  const videoId = a && watchIdFromAnchor(a);
+  return videoId ? { videoId, href: a.href } : undefined;
+}
 
 /** URL を一時的に書き換えて訪問済み（`:visited`）にする。履歴の項目は増やさない。 */
 function markVisited(urls: string[]) {
@@ -62,9 +68,9 @@ export default defineContentScript({
           button.title = '閉じる (Esc)';
           button.setAttribute('aria-label', '閉じる');
           button.addEventListener('click', () => close?.());
-          const official = el('button', 'official');
-          official.append(icon('external'), '公式で開く');
-          official.title = '公式プレイヤーで開く';
+          const official = textButton('official');
+          official.append(icon('external'), el('span', '', '公式で開く'));
+          official.title = '公式で開く';
           official.addEventListener('click', () => {
             if (direct) location.replace(officialWatchUrl(videoId));
             else location.assign(officialWatchUrl(videoId));
@@ -72,13 +78,11 @@ export default defineContentScript({
           container.append(backdrop);
           // オーバーレイ内の動画リンクは、オーバーレイでその動画に切り替える
           backdrop.addEventListener('click', (e) => {
-            if (!isPlainClick(e)) return;
-            const a = (e.target as Element | null)?.closest('a');
-            const id = a && watchIdFromAnchor(a);
-            if (!id) return;
+            const link = clickedWatchLink(e);
+            if (!link) return;
             e.preventDefault();
-            if (direct) location.assign(a.href);
-            else open(id, a.href);
+            if (direct) location.assign(link.href);
+            else open(link.videoId, link.href);
           });
           const { signal } = controller;
           const theme = mountThemeSwitch(backdrop, signal);
@@ -114,13 +118,11 @@ export default defineContentScript({
       document,
       'click',
       (e) => {
-        if (!isPlainClick(e)) return;
-        const a = (e.target as Element | null)?.closest('a');
-        const videoId = a && watchIdFromAnchor(a);
-        if (!videoId) return;
+        const link = clickedWatchLink(e);
+        if (!link) return;
         e.preventDefault();
         e.stopPropagation();
-        open(videoId, a.href);
+        open(link.videoId, link.href);
       },
       { capture: true },
     );
@@ -131,12 +133,9 @@ export default defineContentScript({
       (e) => {
         if (!playerUi) return;
         e.stopPropagation();
-        // 入力欄と設定のスライダーではキーをそのまま使い、Esc で抜ける
+        // `data-own-keys` の要素（入力欄と設定のスライダー）ではキーをそのまま使い、Esc で抜ける
         const target = e.composedPath()[0];
-        if (
-          target instanceof HTMLInputElement &&
-          (target.type === 'text' || target.type === 'url' || target.classList.contains('setting-range'))
-        ) {
+        if (target instanceof HTMLElement && target.dataset.ownKeys !== undefined) {
           if (e.key === 'Escape') target.blur();
           return;
         }

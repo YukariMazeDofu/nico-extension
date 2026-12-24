@@ -1,5 +1,5 @@
 import { bindSetting, type Setting } from '@/lib/settings';
-import { el } from './dom';
+import { el, setSliderLevel, slider, textButton } from './dom';
 import { type IconName, icon } from './icons';
 
 export interface Choice<T> {
@@ -23,8 +23,7 @@ export function segmented<T>(
   group.setAttribute('aria-label', label);
   const buttons = new Map<T, HTMLButtonElement>();
   for (const c of choices) {
-    const b = el('button', '', c.icon ? '' : c.label);
-    b.type = 'button';
+    const b = textButton('', c.icon ? '' : c.label);
     if (c.icon) {
       b.title = c.label;
       b.setAttribute('aria-label', c.label);
@@ -56,17 +55,20 @@ export function urlSetting(
   const row = el('label', 'setting-field');
   const input = el('input', 'setting-input');
   input.type = 'url';
+  input.dataset.ownKeys = '';
   const error = el('p', 'setting-hint', invalidText);
   error.hidden = true;
   row.append(el('span', '', label), input, error);
   input.addEventListener('change', () => {
     const value = normalize(input.value);
     error.hidden = value !== undefined;
+    input.ariaInvalid = String(value === undefined);
     if (value !== undefined) setting.setValue(value);
   });
   bindSetting(setting, (value) => {
     input.value = value;
     error.hidden = true;
+    input.ariaInvalid = 'false';
   }, signal);
   return row;
 }
@@ -74,22 +76,19 @@ export function urlSetting(
 /** 数値を選ぶスライダーの行。動かしている間も保存し、ほかのタブでの変更にも追従する。 */
 export function rangeSetting(
   label: string,
-  { min, max, step }: { min: number; max: number; step: number },
+  range: { min: number; max: number; step: number },
   setting: Setting<number>,
   signal: AbortSignal,
 ): HTMLElement {
   const row = el('label', 'setting-row');
-  const input = el('input', 'setting-range');
-  input.type = 'range';
-  input.min = String(min);
-  input.max = String(max);
-  input.step = String(step);
+  const input = slider('setting-range', range);
+  input.dataset.ownKeys = '';
   const value = el('output', 'setting-value');
   row.append(el('span', '', label), input, value);
   const apply = (v: number) => {
     input.value = String(v);
     value.textContent = v.toFixed(1);
-    input.style.setProperty('--level', `${((v - min) / (max - min)) * 100}%`);
+    setSliderLevel(input, v);
   };
   input.addEventListener('input', () => {
     const v = Number(input.value);

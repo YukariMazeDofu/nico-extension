@@ -1,3 +1,10 @@
+export interface HeatmapSource {
+  /** `voltageZone.heatmap` */
+  heatmap: number[];
+  /** 投稿者コメントを除いたコメントの位置 */
+  vposMs: number[];
+}
+
 /** 平滑化の重み（中心からの距離ごと） */
 const KERNEL = [6, 5, 3, 1];
 

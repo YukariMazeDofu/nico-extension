@@ -3,7 +3,7 @@ import type { WatchContext } from '@/lib/nico/session';
 import { bindSetting, layoutSettings } from '@/lib/settings';
 import { mountCommentList } from './comment-list';
 import { mountComments } from './comments';
-import { el, iconButton, setIcon } from './dom';
+import { el, iconButton, setIcon, setSliderLevel, slider } from './dom';
 import { mountFit } from './fit';
 import { formatCount, formatTime } from './format';
 import { copyWatchLink, renderHeader, renderPanel } from './info';
@@ -15,13 +15,12 @@ import { mountCommentForm } from './post';
 import { mountResume } from './resume';
 import { mountSeekBar } from './seekbar';
 import { mountSettingsPanel } from './settings-panel';
-import { type PlayerActions, playerShortcuts, shortcutHandler, wheelHandler } from './shortcuts';
+import { type PlayerActions, playerShortcuts, SEEK_STEP, shortcutHandler, wheelHandler } from './shortcuts';
 import { mountTouch } from './touch';
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const IDLE_MS = 2500;
 const OSD_MS = 1500;
-const BUTTON_SEEK_SEC = 5;
 const TAP_SEEK_SEC = 10;
 /** 横に動かすシークで、動画の枠の幅いっぱいに当たる秒数 */
 const SCRUB_SPAN_SEC = 90;
@@ -55,20 +54,19 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   const video = el('video');
   const commentRoot = el('div', 'comments');
   const message = el('div', 'message');
+  message.role = 'status';
   const osd = el('div', 'osd');
+  osd.role = 'status';
   const controls = el('div', 'controls');
   const seekBar = mountSeekBar(video, signal);
   const play = iconButton('cbtn play', 'play');
   const back = iconButton('cbtn back', 'back5');
-  back.title = `${BUTTON_SEEK_SEC} 秒戻る (←)`;
+  back.title = `${SEEK_STEP} 秒戻る (←)`;
   const forward = iconButton('cbtn forward', 'forward5');
-  forward.title = `${BUTTON_SEEK_SEC} 秒進む (→)`;
+  forward.title = `${SEEK_STEP} 秒進む (→)`;
   const mute = iconButton('cbtn mute', 'volume');
-  const volume = el('input', 'volume');
-  volume.type = 'range';
-  volume.min = '0';
-  volume.max = '1';
-  volume.step = 'any';
+  const volume = slider('volume', { min: 0, max: 1, step: 'any' });
+  volume.ariaLabel = '音量';
   const rate = el('select', 'cbtn rate');
   rate.title = '再生速度';
   for (const r of RATES) rate.append(new Option(`${r}x`, String(r)));
@@ -80,6 +78,8 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   fullscreen.title = '全画面 (F)';
   const more = iconButton('cbtn more', 'more');
   more.title = 'メニュー';
+  more.ariaHasPopup = 'menu';
+  more.ariaExpanded = 'false';
   const bar = el('div', 'bar');
   const barStart = el('div', 'bar-group');
   barStart.append(play, mute, volume, seekBar.timeLabel);
@@ -147,13 +147,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
         commentList.setThreads(threads);
         panel.tabButton('comments').title = `共有 NG レベルで ${formatCount(ngHidden)} 件を隠しています`;
       },
-      onHeatmap: (values, threads) =>
-        seekBar.setHeatmap(
-          values && {
-            heatmap: values,
-            vposMs: threads.filter((t) => t.fork !== 'owner').flatMap((t) => t.comments.map((c) => c.vposMs)),
-          },
-        ),
+      onHeatmap: seekBar.setHeatmap,
     },
     signal,
   );
@@ -167,25 +161,25 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
   container.append(layout);
   player.context.then(
     (ctx) => {
-      renderHeader(headerBody, ctx.data, showOsd);
+      renderHeader(headerBody, ctx.data, showOsd, signal);
       renderPanel(details, ctx.data.info, (t) => (video.currentTime = t));
     },
     () => (headerBody.textContent = ''),
   );
 
   let pinned = true;
-  const fit = mountFit({ layout, header, player: playerBox, controls, video }, () => pinned, signal);
+  const fit = mountFit({ layout, header, controls, video }, () => pinned, signal);
 
   const renderPlay = () => {
     setIcon(play, video.paused ? 'play' : 'pause');
     play.title = video.paused ? '再生 (Space)' : '一時停止 (Space)';
-    stage.classList.toggle('paused', video.paused);
   };
+  const audibleVolume = () => (video.muted ? 0 : video.volume);
   const renderVolume = () => {
     setIcon(mute, video.muted || video.volume === 0 ? 'muted' : 'volume');
     mute.title = video.muted ? 'ミュート解除 (M)' : 'ミュート (M)';
-    volume.value = String(video.muted ? 0 : video.volume);
-    volume.style.setProperty('--level', `${(video.muted ? 0 : video.volume) * 100}%`);
+    volume.value = String(audibleVolume());
+    setSliderLevel(volume, audibleVolume());
   };
   const renderRate = () => {
     const v = String(video.playbackRate);
@@ -221,21 +215,23 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     playerBox.classList.remove('idle');
     clearTimeout(idleTimer);
     idleTimer = setTimeout(
-      () => !video.paused && !commentFormFocused() && !menu.isOpen && playerBox.classList.add('idle'),
+      () => !video.paused && !commentForm.focused && !menu.isOpen && playerBox.classList.add('idle'),
       IDLE_MS,
     );
   };
   // シャドウルートの中の要素の全画面では、`document.fullscreenElement` はシャドウホストになる
   const isFullscreen = () => playerBox.matches(':fullscreen');
-  const commentFormFocused = () => commentForm.element.querySelector(':focus') instanceof HTMLInputElement;
   /** コントロールが隠れている（重ねる表示か全画面で、操作がない） */
   const controlsHidden = () => playerBox.classList.contains('idle') && (!pinned || isFullscreen());
+
+  const clampTime = (t: number) => Math.min(Math.max(t, 0), video.duration || 0);
+  const showSeek = (dt: number, to: number) => showOsd(`${dt > 0 ? '+' : ''}${dt}秒 (${formatTime(to)})`);
 
   const act: PlayerActions = {
     togglePlay: () => (video.paused ? video.play().catch((e) => log.info(`play() rejected: ${e}`)) : video.pause()),
     seekBy(dt, total = dt) {
-      video.currentTime = Math.min(Math.max(video.currentTime + dt, 0), video.duration || 0);
-      showOsd(`${total > 0 ? '+' : ''}${total}秒 (${formatTime(video.currentTime)})`);
+      video.currentTime = clampTime(video.currentTime + dt);
+      showSeek(total, video.currentTime);
     },
     seekTo(t) {
       video.currentTime = t;
@@ -274,11 +270,11 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
       { kind: 'toggle', label: '全画面', checked: isFullscreen, run: act.toggleFullscreen },
       { kind: 'toggle', label: 'コメントを表示', checked: () => comments.visible, run: act.toggleComments },
       { kind: 'toggle', label: 'コントロールを固定', checked: () => pinned, run: act.togglePin },
-      { kind: 'range', label: '音量', value: () => (video.muted ? 0 : video.volume), input: act.setVolume },
+      { kind: 'range', label: '音量', value: audibleVolume, input: act.setVolume },
       {
         kind: 'choice',
         label: '再生速度',
-        options: () => [...rate.options].map((o) => ({ label: o.label, value: o.value })),
+        options: () => [...rate.options],
         value: () => String(video.playbackRate),
         select: (v) => (video.playbackRate = Number(v)),
       },
@@ -300,7 +296,7 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
 
   let hiddenAtDown = false;
   stage.addEventListener('pointerdown', () => (hiddenAtDown = controlsHidden()), { capture: true, signal });
-  const touch = mountTouch(
+  mountTouch(
     stage,
     {
       tap: () => (hiddenAtDown ? wake() : act.togglePlay()),
@@ -316,9 +312,8 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
         wake();
       },
       scrub(fraction, done) {
-        const to = Math.min(Math.max(video.currentTime + fraction * SCRUB_SPAN_SEC, 0), video.duration || 0);
-        const dt = Math.round(to - video.currentTime);
-        showOsd(`${dt > 0 ? '+' : ''}${dt}秒 (${formatTime(to)})`);
+        const to = clampTime(video.currentTime + fraction * SCRUB_SPAN_SEC);
+        showSeek(Math.round(to - video.currentTime), to);
         if (done) video.currentTime = to;
       },
     },
@@ -341,21 +336,16 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     },
     { passive: false },
   );
-  // タッチは `mountTouch` で扱い、そのあとに来るマウス互換のイベントは無視する
-  video.addEventListener('click', () => touch.recent() || act.togglePlay(), { signal });
-  video.addEventListener('dblclick', () => touch.recent() || act.toggleFullscreen(), { signal });
-  // 動画の枠で押し始めたタッチの長押しの `contextmenu` は、動画の枠の外に届いても止める
-  window.addEventListener(
+  video.addEventListener('click', act.togglePlay, { signal });
+  video.addEventListener('dblclick', act.toggleFullscreen, { signal });
+  stage.addEventListener(
     'contextmenu',
     (e) => {
-      const onStage = e.composedPath().includes(stage);
-      if (!onStage && !touch.recent()) return;
       e.preventDefault();
-      if (!onStage || touch.recent()) return;
       menu.openAt(e.clientX, e.clientY);
       wake();
     },
-    { capture: true, signal },
+    { signal },
   );
   video.addEventListener('play', renderPlay, { signal });
   video.addEventListener('pause', renderPlay, { signal });
@@ -370,8 +360,8 @@ export function mountPlayerUi(container: HTMLElement, videoId: string, { actions
     { signal },
   );
   play.addEventListener('click', act.togglePlay);
-  back.addEventListener('click', () => act.seekBy(-BUTTON_SEEK_SEC));
-  forward.addEventListener('click', () => act.seekBy(BUTTON_SEEK_SEC));
+  back.addEventListener('click', () => act.seekBy(-SEEK_STEP));
+  forward.addEventListener('click', () => act.seekBy(SEEK_STEP));
   more.addEventListener('click', () => {
     menu.openAbove(more);
     wake();
