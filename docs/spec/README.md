@@ -53,7 +53,8 @@
 
 | 用語 | 意味 |
 | --- | --- |
-| 動画 ID | `sm`・`nm`・`so` に数字が続く ID（`sm9` など）。拡張はこの形だけを扱う |
+| 動画 ID | `sm`・`nm`・`so`・`ss` に数字が続く ID（`sm9` など）。拡張はこの形だけを扱う |
+| ショート動画 | 動画 ID が `ss` で始まる動画。公式のページは `/shorts/{動画 ID}` と `/watch/{動画 ID}` |
 | watch ページ | `https://www.nicovideo.jp/watch/{動画 ID}`。公式プレイヤーのページ |
 | `server-response` | watch ページの HTML の `<meta name="server-response">`。再生とコメントに要る値が `data.response.$watchV4.data` に入る JSON |
 | domand | 動画の配信の仕組み。HLS（fMP4・AES-128）で配る |
