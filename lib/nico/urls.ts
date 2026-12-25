@@ -8,6 +8,10 @@ export const watchPath = (videoId: string) => `/watch/${videoId}`;
 
 export const watchUrl = (videoId: string) => `${ORIGIN}${watchPath(videoId)}`;
 
+/** 公式のページのリンクが使う、動画のページの URL。ショート動画は `/watch/` と `/shorts/` の 2 つ */
+export const pageUrls = (videoId: string) =>
+  videoId.startsWith('ss') ? [watchUrl(videoId), `${ORIGIN}/shorts/${videoId}`] : [watchUrl(videoId)];
+
 /** リダイレクト（`request-rules.ts`）の対象外で、公式プレイヤーで開く watch ページの URL */
 export const officialWatchUrl = (videoId: string) => `${watchUrl(videoId)}?nico-ext=off`;
 

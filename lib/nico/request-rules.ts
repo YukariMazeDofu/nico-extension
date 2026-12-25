@@ -11,11 +11,21 @@ const RULES: Browser.declarativeNetRequest.Rule[] = [
     priority: 2,
     action: { type: 'allow' },
     condition: {
-      regexFilter: String.raw`^https://www\.nicovideo\.jp/watch/[^?]*\?(.*&)?nico-ext=off(&|$)`,
+      regexFilter: String.raw`^https://www\.nicovideo\.jp/(watch|shorts)/[^?]*\?(.*&)?nico-ext=off(&|$)`,
       resourceTypes: ['main_frame'],
     },
   },
-  // 直接開いた watch ページ。リダイレクト先は `link.ts` の `directWatchOf` で読む
+  // `/shorts` のリダイレクト先は公式のフィードで開く
+  {
+    id: 4,
+    priority: 2,
+    action: { type: 'allow' },
+    condition: {
+      regexFilter: String.raw`^https://www\.nicovideo\.jp/shorts/[^?]*\?(.*&)?source_recommend_id=`,
+      resourceTypes: ['main_frame'],
+    },
+  },
+  // 直接開いた watch ページとショート動画のページ。リダイレクト先は `link.ts` の `directWatchOf` で読む
   {
     id: 2,
     priority: 1,
@@ -24,7 +34,7 @@ const RULES: Browser.declarativeNetRequest.Rule[] = [
       redirect: { regexSubstitution: String.raw`https://www.nicovideo.jp/robots.txt#nico-ext-watch/\1\2` },
     },
     condition: {
-      regexFilter: String.raw`^https://www\.nicovideo\.jp/watch/((?:sm|nm|so)[0-9]+)/?(\?.*)?$`,
+      regexFilter: String.raw`^https://www\.nicovideo\.jp/(?:watch|shorts)/((?:sm|nm|so|ss)[0-9]+)/?(\?.*)?$`,
       resourceTypes: ['main_frame'],
     },
   },

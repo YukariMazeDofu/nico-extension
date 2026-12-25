@@ -1,6 +1,6 @@
 import './style.css';
 import { directWatchOf, fromSecOf, watchIdFromAnchor } from '@/lib/nico/link';
-import { officialWatchUrl, watchPath, watchUrl } from '@/lib/nico/urls';
+import { officialWatchUrl, pageUrls, watchPath, watchUrl } from '@/lib/nico/urls';
 import { isSyncServerOrigin } from '@/lib/sync/client';
 import { mountPlayerUi, type PlayerUi } from './controls';
 import { el, iconButton, textButton } from './dom';
@@ -47,7 +47,7 @@ export default defineContentScript({
     const subscribeButton = mountSubscribeButton(ctx);
     let unmount: (() => void) | undefined;
     let playerUi: PlayerUi | undefined;
-    // `/watch/{id}` を直接開いたときは、リダイレクト先のページで開いて閉じたらページを離れる
+    // `/watch/{id}`・`/shorts/{id}` を直接開いたときは、リダイレクト先のページで開いて閉じたらページを離れる
     const direct = directWatchOf(location);
 
     const close = () => {
@@ -63,7 +63,7 @@ export default defineContentScript({
       unmount?.();
       if (direct) history.replaceState(history.state, '', `${watchPath(videoId)}${new URL(href).search}`);
       subscribeButton.setOverlayOpen(true);
-      markVisited([watchUrl(videoId), href]);
+      markVisited([...pageUrls(videoId), href]);
       const from = fromSecOf(href);
       const ui = await createShadowRootUi<AbortController>(ctx, {
         name: 'nico-ext-overlay',

@@ -6,11 +6,12 @@
 新しいタブ・ページ内の遷移・外部ページからの遷移・Ctrl+クリックで開いたときに自作プレイヤーで再生されること、
 アドレスバーの URL、サーバーに要求した文書のパス、再読み込み、閉じたときの戻り先、オーバーレイ内の動画リンクでの切り替え、「公式で開く」を順に試す。
 `--android` は Android の UA で、外部ページからの遷移だけを試す。
-usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/direct_probe.py .output/chrome-mv3 <video_id> [--android]"""
+`--shorts` はショート動画の ID を渡し、`/shorts/{id}` の遷移とリンクのクリック、`/shorts` が公式で開くことを試す。
+usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/direct_probe.py .output/chrome-mv3 <video_id> [--android | --shorts]"""
 import argparse
 import asyncio
 
-from probe_common import SHADOW, launch
+from probe_common import SHADOW, click_injected_link, launch
 
 TOP = "https://www.nicovideo.jp/"
 # シリーズの前後の動画がある動画
@@ -47,9 +48,37 @@ async def android(a):
         print("message", await page.evaluate(f"() => {SHADOW}?.querySelector('.message')?.textContent ?? null"))
 
 
+async def shorts(a):
+    url = f"https://www.nicovideo.jp/shorts/{a.video_id}"
+    async with launch(a.ext) as ctx:
+        page = await ctx.new_page()
+        page.on("pageerror", lambda e: print("pageerror", e))
+        print("== 外部ページから /shorts/{id} に遷移 → 再生 → 閉じると外部ページ")
+        await open_from_external(page, url)
+        print("open   ", await state(page))
+        await page.keyboard.press("Space")
+        print("play   ", await state(page))
+        await page.keyboard.press("Escape")
+        print("close  ", await state(page, 2000))
+
+        print("== /shorts/{id} のリンクをクリック → 閉じる")
+        await page.goto(TOP, wait_until="domcontentloaded")
+        await page.wait_for_timeout(3000)
+        await click_injected_link(page, url + "?ref=probe")
+        print("open   ", await state(page), "url unchanged:", page.url == TOP)
+        await page.keyboard.press("Escape")
+        print("close  ", await state(page, 2000))
+
+        print("== /shorts → 公式のフィード")
+        await page.goto(TOP + "shorts", wait_until="domcontentloaded")
+        print("feed   ", await state(page))
+
+
 async def main(a):
     if a.android:
         return await android(a)
+    if a.shorts:
+        return await shorts(a)
     watch = f"https://www.nicovideo.jp/watch/{a.video_id}"
     async with launch(a.ext) as ctx:
 
@@ -123,5 +152,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("ext")
     ap.add_argument("video_id")
-    ap.add_argument("--android", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--android", action="store_true")
+    mode.add_argument("--shorts", action="store_true")
     asyncio.run(main(ap.parse_args()))
