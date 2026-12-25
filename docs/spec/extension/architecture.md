@@ -73,7 +73,7 @@ Chrome 専用の Manifest V3 拡張。WXT（TypeScript・Vite）でビルドし�
 
 ## 要求の書き換え
 
-watch ページへの要求を書き換える declarativeNetRequest の規則 3 つ（公式で開く・直接開く・User-Agent）は `lib/nico/request-rules.ts` に置く。
+watch ページへの要求を書き換える declarativeNetRequest の規則 4 つ（公式で開く・ショート動画のフィード・直接開く・User-Agent）は `lib/nico/request-rules.ts` に置く。
 
 - background が、拡張のインストール・更新・再読み込み（`runtime.onInstalled`）とブラウザの起動（`runtime.onStartup`）で、動的な規則（`updateDynamicRules`）として登録する。登録済みの規則はすべて置き換える。
 - 規則はブラウザのプロファイルに保存され、background が止まっていても効く。

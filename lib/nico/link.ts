@@ -1,14 +1,15 @@
 import { HOST, ORIGIN } from './urls';
 
-const WATCH_PATH = /^\/watch\/((?:sm|nm|so)\d+)\/?$/;
+const WATCH_PATH = /^\/(?:watch\/((?:sm|nm|so|ss)\d+)|shorts\/(ss\d+))\/?$/;
 const FROM = /^\d+(?:\.\d+)?$/;
-/** `/watch/{id}` のページ遷移のリダイレクト先（`request-rules.ts`）のパスとフラグメント */
+/** `/watch/{id}`・`/shorts/{id}` のページ遷移のリダイレクト先（`request-rules.ts`）のパスとフラグメント */
 const DIRECT_PATH = '/robots.txt';
-const DIRECT_HASH = /^#nico-ext-watch\/((?:sm|nm|so)\d+)(\?.*)?$/;
+const DIRECT_HASH = /^#nico-ext-watch\/((?:sm|nm|so|ss)\d+)(\?.*)?$/;
 
 export function watchIdFromAnchor(a: HTMLAnchorElement): string | undefined {
   if (a.hostname !== HOST) return undefined;
-  return WATCH_PATH.exec(a.pathname)?.[1];
+  const [, watchId, shortsId] = WATCH_PATH.exec(a.pathname) ?? [];
+  return watchId ?? shortsId;
 }
 
 /** 直接開いたときのリダイレクト先の URL から、動画 ID とクエリ（`?` 付き。なければ `''`）を取る */

@@ -129,6 +129,22 @@
 - **確かめ方**: [URL の再生位置](../extension/behavior.md#url-の再生位置)。
 - **壊れたとき**: ニコられた一覧などのリンクから開いても、その位置から再生しない。
 
+## ショート動画
+
+動画 ID が `ss` で始まる動画。`video.contentType` は `short`（ほかの動画は `long`）。
+
+- `/watch/{id}` と `/shorts/{id}` はどちらもリダイレクトせずに 200 を返し、`server-response` の `data.response.$watchV4.data` は同じ形。拡張は `/watch/{id}` を取得する。
+- [使う値](#使う値)のパス、lazy、common、`access-rights/hls`、コメントの取得は、ほかの動画と同じ。
+- 公式のページのリンクは、検索とシリーズが `/watch/ss…`、ユーザーのショート動画の一覧（`/user/{id}/shorts`）が `/shorts/ss…?continuous=1&playlist=…`。
+- `/shorts`（フィードの入口）は `302 → /shorts/{id}?source_recommend_id=…`。開いたあと、公式のスクリプトが URL を `/shorts/{id}` に書き換える。
+- `/shorts/{sm の ID}` は `302 → /watch/{id}`。
+- UA に `Android` を含む要求は、`/watch/{id}`・`/shorts/{id}` とも `302 → https://sp.nicovideo.jp/shorts/{id}?redirected=1`。
+
+- **確認**: 2026-12-25、`ss47206362`・`ss46333230`、未ログイン。
+- **コード**: `lib/nico/link.ts`、`lib/nico/request-rules.ts`。
+- **確かめ方**: [ショート動画](../extension/behavior.md#ショート動画)。
+- **壊れたとき**: ショート動画のリンクが公式のページで開く。`/shorts` のフィードがオーバーレイで開く。
+
 ## 取得できない動画
 
 | 動画 | HTTP | `meta.code` | `data.response` |
