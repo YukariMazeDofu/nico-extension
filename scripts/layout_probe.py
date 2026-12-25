@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 """拡張を読み込んだ headless Chromium で、オーバーレイの配置とテーマを確かめる。
-画面の大きさごとに、動画の枠が動画の縦横比に合うこと（黒い帯がないこと）、パネルの幅、ページ全体がはみ出さないこと、上から並ぶ順、タグの開閉を測る。
+画面の大きさごとに、動画の枠が動画の縦横比に合うこと（黒い帯がないこと）、パネルの幅、ページ全体がはみ出さないこと、上から並ぶ順、投稿欄の段の数と本文の幅、バーのボタンの重なりと時間の表示の欠け、タグの開閉を測る。
 テーマはライト・ダーク・OS の設定に合わせるを切り替え、背景色と、開き直したときに設定が残ることを確かめる。
 usage: PLAYWRIGHT_BROWSERS_PATH=<dir> uv run --with-requirements scripts/requirements.txt scripts/layout_probe.py .output/chrome-mv3 <video_id> [--shots dir]"""
 import argparse
@@ -18,6 +18,8 @@ MEASURE = f"""() => {{
   const r = {SHADOW}; const q = (s) => r.querySelector(s).getBoundingClientRect();
   const v = r.querySelector('video'); const stage = q('.stage'), win = q('.window'), panel = q('.panel'), player = q('.player');
   const aspect = v.videoWidth / v.videoHeight;
+  const bs = [...r.querySelectorAll('.bar .cbtn')].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0);
+  const time = r.querySelector('.bar .time');
   const shown = Math.min(stage.width, stage.height * aspect);
   return {{video: [v.videoWidth, v.videoHeight], player: [Math.round(player.width), Math.round(player.height)],
     barsX: Math.round((stage.width - shown) / 2), barsY: Math.round((stage.height - shown / aspect) / 2),
@@ -26,7 +28,10 @@ MEASURE = f"""() => {{
     overflowX: Math.round(Math.max(...[...r.querySelectorAll('.info *, .player, .panel')].map((e) => e.getBoundingClientRect().right)) - win.right),
     narrow: r.querySelector('.window').classList.contains('narrow'), portrait: r.querySelector('.window').classList.contains('portrait'),
     order: ['title', 'meta', 'tags', 'player', 'panel'].sort((a, b) => q('.' + a).top - q('.' + b).top).join(', '),
-    tagsWidth: Math.round(q('.tags').width)}}; }}"""
+    tagsWidth: Math.round(q('.tags').width),
+    post: {{width: Math.round(q('.post').width), bodyWidth: Math.round(q('.post-body').width),
+      rows: new Set([...r.querySelectorAll('.post > *')].map((e) => Math.round(e.getBoundingClientRect().top))).size}},
+    bar: {{overlap: bs.some((b, i) => i > 0 && b.left < bs[i - 1].right - 0.5), timeCut: time.scrollWidth > time.clientWidth}}}}; }}"""
 TAGS = f"""() => {{ const r = {SHADOW}; const root = r.querySelector('.tags').getBoundingClientRect();
   const all = [...r.querySelectorAll('.tags a')]; const more = r.querySelector('.tag-more');
   const shown = [...all, more].filter((e) => !e.hidden);

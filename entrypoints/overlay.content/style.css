@@ -155,6 +155,12 @@ svg {
   gap: 16px;
   align-items: center;
   min-width: 0;
+
+  /* 動画とパネルの幅が縮んでも、上段の幅は 720px を下回らない */
+  .window:not(.narrow) > & {
+    justify-self: center;
+    width: max(100%, min(720px, 100vw - 32px));
+  }
 }
 
 .info-body {
@@ -520,6 +526,12 @@ video {
   }
 }
 
+@container controls (width < 280px) {
+  .bar :is(.back, .forward) {
+    display: none;
+  }
+}
+
 /* 右クリック・長押し・⋮ のボタンで開くメニュー。`.player` の中に置き、全画面でも出す */
 .menu {
   position: absolute;
@@ -762,6 +774,22 @@ option {
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* 上の段に本文、下の段にコマンド欄とボタン */
+@container controls (width < 340px) {
+  .post {
+    flex-wrap: wrap;
+  }
+
+  .post-body {
+    flex-basis: 100%;
+    order: -1;
+  }
+
+  .post-commands {
+    flex: 1;
+  }
 }
 
 /* 右パネル */
